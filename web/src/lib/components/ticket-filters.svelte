@@ -9,7 +9,8 @@
   import { priorities, statuses, types } from '$lib/meta'
   import { defaultFilters, router, type Filters } from '$lib/router.svelte'
 
-  let { areas }: { areas: Area[] } = $props()
+  // The board shows every status as a column, so it hides the status filter.
+  let { areas, hideStatus = false }: { areas: Area[]; hideStatus?: boolean } = $props()
 
   // bits-ui selects cannot hold an empty value, so "any" stands for an unset filter.
   const ANY = 'any'
@@ -62,7 +63,9 @@
   }
 
   const isDefault = $derived(
-    (Object.keys(defaultFilters) as (keyof Filters)[]).every((k) => filters[k] === defaultFilters[k]),
+    (Object.keys(defaultFilters) as (keyof Filters)[]).every(
+      (k) => filters[k] === defaultFilters[k] || (k === 'status' && hideStatus),
+    ),
   )
 </script>
 
@@ -80,7 +83,7 @@
   </div>
   {#each selects as select (select.key)}
     {@const options = select.options()}
-    {#if select.key !== 'area' || areas.length}
+    {#if (select.key !== 'area' || areas.length) && (select.key !== 'status' || !hideStatus)}
       <Select.Root type="single" value={valueOf(select.key)} onValueChange={(v) => set(select.key, v)}>
         <Select.Trigger size="sm" aria-label={select.label} class={valueOf(select.key) !== ANY && select.key !== 'status' ? 'border-primary/40' : ''}>
           {options.find((o) => o.value === valueOf(select.key))?.label ?? select.label}

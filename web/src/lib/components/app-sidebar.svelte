@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HouseIcon from '@lucide/svelte/icons/house'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import type { Project } from '$lib/api'
@@ -11,12 +12,28 @@
 
 <Sidebar.Root>
   <Sidebar.Header>
-    <a href="#/" class="flex items-center gap-2 px-2 py-1.5">
+    <a href="#/" class="flex items-center gap-2 px-2 py-1.5" onclick={() => sidebar.setOpenMobile(false)}>
       <img src="/favicon.svg" alt="" class="size-6" />
       <span class="font-semibold tracking-tight">Karya</span>
     </a>
   </Sidebar.Header>
   <Sidebar.Content>
+    <Sidebar.Group>
+      <Sidebar.GroupContent>
+        <Sidebar.Menu>
+          <Sidebar.MenuItem>
+            <Sidebar.MenuButton isActive={router.route.project === null}>
+              {#snippet child({ props })}
+                <a href="#/" {...props} onclick={() => sidebar.setOpenMobile(false)}>
+                  <HouseIcon />
+                  <span>Home</span>
+                </a>
+              {/snippet}
+            </Sidebar.MenuButton>
+          </Sidebar.MenuItem>
+        </Sidebar.Menu>
+      </Sidebar.GroupContent>
+    </Sidebar.Group>
     <Sidebar.Group>
       <Sidebar.GroupLabel>Projects</Sidebar.GroupLabel>
       <Sidebar.GroupContent>

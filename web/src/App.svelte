@@ -1,14 +1,17 @@
 <script lang="ts">
+  import KanbanIcon from '@lucide/svelte/icons/square-kanban'
+  import ListIcon from '@lucide/svelte/icons/list'
   import AppSidebar from '$lib/components/app-sidebar.svelte'
+  import HomeView from '$lib/components/home-view.svelte'
+  import TicketBoard from '$lib/components/ticket-board.svelte'
   import TicketFilters from '$lib/components/ticket-filters.svelte'
   import TicketPanel from '$lib/components/ticket-panel.svelte'
   import TicketTable from '$lib/components/ticket-table.svelte'
   import { Separator } from '$lib/components/ui/separator/index.js'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
+  import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
   import { api, isAbort, type Area, type Project, type Ticket, type TicketQuery } from '$lib/api'
-  import { router } from '$lib/router.svelte'
-
-  const LAST_PROJECT = 'karya:last-project'
+  import { router, type View } from '$lib/router.svelte'
 
   let projects = $state<Project[]>([])
   let projectsLoading = $state(true)
@@ -20,25 +23,14 @@
   const projectKey = $derived(router.route.project)
   const project = $derived(projects.find((p) => p.key === projectKey))
   const filters = $derived(router.route.filters)
+  const view = $derived(router.route.view)
 
-  // Projects, once. Without a project in the URL, reopen the last one viewed.
   $effect(() => {
     api
       .projects()
-      .then((list) => {
-        projects = list
-        if (!router.route.project && list.length) {
-          const last = localStorage.getItem(LAST_PROJECT)
-          const key = list.some((p) => p.key === last) ? last! : list[0].key
-          router.replace({ project: key })
-        }
-      })
+      .then((list) => (projects = list))
       .catch((e) => (error = e instanceof Error ? e.message : String(e)))
       .finally(() => (projectsLoading = false))
-  })
-
-  $effect(() => {
-    if (projectKey) localStorage.setItem(LAST_PROJECT, projectKey)
   })
 
   $effect(() => {
@@ -56,7 +48,9 @@
     if (!projectKey) return
     const query: TicketQuery = { project: projectKey }
     const { status, area, type, priority, flagged, search } = filters
-    if (status !== 'open' && status !== 'all') query.status = status
+    // The board shows every status as its own column, so it ignores the status filter.
+    const statusFilter = view === 'board' ? 'all' : status
+    if (statusFilter !== 'open' && statusFilter !== 'all') query.status = statusFilter
     if (area) query.area = area
     if (type) query.type = type
     if (priority) query.priority = priority
@@ -69,7 +63,7 @@
       .tickets(query, controller.signal)
       .then((list) => {
         // "Open" is a UI-only view: everything not finished. The API filters one status at a time.
-        tickets = status === 'open' ? list.filter((t) => t.status !== 'done' && t.status !== 'cancelled') : list
+        tickets = statusFilter === 'open' ? list.filter((t) => t.status !== 'done' && t.status !== 'cancelled') : list
         error = null
       })
       .catch((e) => {
@@ -84,7 +78,7 @@
   })
 
   $effect(() => {
-    document.title = project ? `${project.name} · Karya` : 'Karya'
+    document.title = project ? `${project.name} · Karya` : projectKey ? 'Karya' : 'Home · Karya'
   })
 </script>
 
@@ -94,18 +88,29 @@
     <header class="bg-background/95 sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur">
       <Sidebar.Trigger class="-ml-1" />
       <Separator orientation="vertical" class="mr-1 data-[orientation=vertical]:h-4" />
-      {#if project}
-        <h1 class="truncate font-semibold">{project.name}</h1>
-        <span class="text-muted-foreground font-mono text-xs">{project.key}</span>
-        <span class="text-muted-foreground ml-auto text-xs tabular-nums">
+      {#if projectKey}
+        <h1 class="truncate font-semibold">{project?.name ?? projectKey}</h1>
+        <span class="text-muted-foreground hidden font-mono text-xs sm:inline">{projectKey}</span>
+        <span class="text-muted-foreground ml-auto text-xs whitespace-nowrap tabular-nums">
           {tickets.length} ticket{tickets.length === 1 ? '' : 's'}
         </span>
+        <ToggleGroup.Root
+          type="single"
+          size="sm"
+          variant="outline"
+          value={view}
+          onValueChange={(v) => v && router.setView(v as View)}
+          aria-label="View"
+        >
+          <ToggleGroup.Item value="list" aria-label="List view"><ListIcon /></ToggleGroup.Item>
+          <ToggleGroup.Item value="board" aria-label="Board view"><KanbanIcon /></ToggleGroup.Item>
+        </ToggleGroup.Root>
       {:else}
-        <h1 class="font-semibold">Karya</h1>
+        <h1 class="font-semibold">Home</h1>
       {/if}
     </header>
 
-    <main class="flex flex-col gap-4 p-4 md:p-6">
+    <main class="flex min-w-0 flex-col gap-4 p-4 md:p-6">
       {#if error}
         <div role="alert" class="border-destructive/40 bg-destructive/5 text-destructive rounded-md border px-3 py-2 text-sm">
           {error}
@@ -113,17 +118,21 @@
       {/if}
 
       {#if projectKey}
-        <TicketFilters {areas} />
-        <TicketTable {tickets} {areas} loading={ticketsLoading} />
+        <TicketFilters {areas} hideStatus={view === 'board'} />
+        {#if view === 'board'}
+          <TicketBoard {tickets} {areas} loading={ticketsLoading} />
+        {:else}
+          <TicketTable {tickets} {areas} loading={ticketsLoading} />
+        {/if}
       {:else if !projectsLoading && !projects.length}
         <p class="text-muted-foreground py-12 text-center text-sm">
           No projects yet. Create one with <code class="font-mono">karya project create</code>.
         </p>
+      {:else if !projectsLoading}
+        <HomeView {projects} />
       {/if}
     </main>
   </Sidebar.Inset>
 </Sidebar.Provider>
 
-{#if projectKey}
-  <TicketPanel project={projectKey} {areas} />
-{/if}
+<TicketPanel />

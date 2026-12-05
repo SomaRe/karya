@@ -8,12 +8,13 @@
   import { api, isAbort, type Area, type Note, type Ticket } from '$lib/api'
   import { renderMarkdown } from '$lib/markdown'
   import { formatDate, priorityLabel, priorityText, timeAgo, typeLabel } from '$lib/meta'
-  import { router } from '$lib/router.svelte'
+  import { projectOf, router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
-  let { project, areas }: { project: string; areas: Area[] } = $props()
-
   const key = $derived(router.route.ticket)
+  // Tickets open from Home as well as from their project, so the project comes from the key.
+  const project = $derived(key ? projectOf(key) : '')
+  let areas = $state<Area[]>([])
 
   let ticket = $state<Ticket | null>(null)
   let notes = $state<Note[]>([])
@@ -32,11 +33,13 @@
       api.ticket(project, current, controller.signal),
       api.notes(project, current, controller.signal),
       api.tickets({ project, parent: current }, controller.signal),
+      api.areas(project, controller.signal),
     ])
-      .then(([t, n, c]) => {
+      .then(([t, n, c, a]) => {
         ticket = t
         notes = n
         children = c
+        areas = a
       })
       .catch((e) => {
         if (isAbort(e)) return

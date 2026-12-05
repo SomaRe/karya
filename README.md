@@ -90,7 +90,7 @@ cd web && npm run dev
 cd web && npm run check   # svelte-check + tsc
 ```
 
-Routes are hash-based (`#/KARYA`, `#/KARYA/KARYA-6`, filters in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a read-only board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed); the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
 
 ## MCP Server
 
