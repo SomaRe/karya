@@ -134,7 +134,7 @@ func TestPatchTicketRejects(t *testing.T) {
 		{"no revision", "/api/v1/tickets/APP-1?project=APP", `{"status":"done"}`, nil, http.StatusBadRequest},
 		{"no status", "/api/v1/tickets/APP-1?project=APP", `{"revision":1}`, nil, http.StatusBadRequest},
 		{"bad status", "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"status":"shipped"}`, nil, http.StatusBadRequest},
-		{"other fields", "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"status":"done","title":"x"}`, nil, http.StatusBadRequest},
+		{"unknown field", "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"status":"done","key":"APP-7"}`, nil, http.StatusBadRequest},
 		{"two objects", "/api/v1/tickets/APP-1?project=APP", good + good, nil, http.StatusBadRequest},
 		{"no project", "/api/v1/tickets/APP-1", good, nil, http.StatusBadRequest},
 		{"unknown ticket", "/api/v1/tickets/APP-9?project=APP", good, nil, http.StatusNotFound},
@@ -147,7 +147,7 @@ func TestPatchTicketRejects(t *testing.T) {
 			}
 		})
 	}
-	// PATCH elsewhere is still not allowed, and notes stay read-only.
+	// PATCH elsewhere is still not allowed; notes can only be appended.
 	for _, target := range []string{"/api/v1/projects/APP", "/api/v1/tickets/APP-1/notes?project=APP", "/api/v1/tickets?project=APP"} {
 		recorder := patch(t, h, target, good, nil)
 		if recorder.Code != http.StatusMethodNotAllowed {

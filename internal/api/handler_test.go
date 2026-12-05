@@ -95,9 +95,9 @@ func TestRequestErrorsAndNoWrites(t *testing.T) {
 	assertError(t, h, http.MethodGet, "/api/v1/tickets?project=APP&type=scope", http.StatusBadRequest, "invalid_request")
 
 	recorder := httptest.NewRecorder()
-	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/projects", nil))
+	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/projects/APP", nil))
 	if recorder.Code != http.StatusMethodNotAllowed || recorder.Header().Get("Allow") != "GET, HEAD" {
-		t.Fatalf("POST response = %d, Allow %q", recorder.Code, recorder.Header().Get("Allow"))
+		t.Fatalf("DELETE response = %d, Allow %q", recorder.Code, recorder.Header().Get("Allow"))
 	}
 	var response struct {
 		Error struct {
@@ -108,7 +108,7 @@ func TestRequestErrorsAndNoWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	if response.Error.Code != "invalid_request" {
-		t.Fatalf("POST error code = %q", response.Error.Code)
+		t.Fatalf("DELETE error code = %q", response.Error.Code)
 	}
 
 	recorder = httptest.NewRecorder()
@@ -120,7 +120,7 @@ func TestRequestErrorsAndNoWrites(t *testing.T) {
 	var projects []domain.Project
 	requestJSON(t, h, http.MethodGet, "/api/v1/projects", http.StatusOK, &projects)
 	if len(projects) != 1 {
-		t.Fatalf("read-only API changed projects: %#v", projects)
+		t.Fatalf("rejected request changed projects: %#v", projects)
 	}
 
 	recorder = httptest.NewRecorder()

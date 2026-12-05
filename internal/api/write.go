@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
@@ -13,100 +15,362 @@ import (
 	"github.com/somare/karya/internal/sqlite"
 )
 
-// maxWriteBody bounds request bodies; a status change is a few dozen bytes.
-const maxWriteBody = 16 << 10
+// maxWriteBody bounds request bodies. It leaves ample room for long
+// descriptions and notes.
+const maxWriteBody = 256 << 10
 
-// ticketStatusPatch is the only write the web UI makes so far: a revision-checked
-// status change. Unknown fields are rejected, so widening it is a deliberate change.
-type ticketStatusPatch struct {
-	Revision *int64  `json:"revision"`
-	Status   *string `json:"status"`
-	Reason   *string `json:"reason"`
+// defaultActor labels notes added through the web UI without an explicit actor.
+const defaultActor = "web"
+
+// writeRoute returns the one write method a path accepts and its handler, or a
+// nil handler for paths that are read-only or unknown. There are no delete
+// routes. Every handler must read its body through decodeWrite, which carries
+// the cross-site guard.
+func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(path, "/"), "/api/v1/")
+	if !ok {
+		return "", nil
+	}
+	parts := strings.Split(rest, "/")
+	for _, part := range parts {
+		if part == "" {
+			return "", nil
+		}
+	}
+	switch {
+	case parts[0] == "projects" && len(parts) == 1:
+		return http.MethodPost, h.createProject
+	case parts[0] == "projects" && len(parts) == 3 && parts[2] == "areas":
+		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.createArea(w, r, parts[1]) }
+	case parts[0] == "tickets" && len(parts) == 1:
+		return http.MethodPost, h.createTicket
+	case parts[0] == "tickets" && len(parts) == 2:
+		return http.MethodPatch, func(w http.ResponseWriter, r *http.Request) { h.patchTicket(w, r, parts[1]) }
+	case parts[0] == "tickets" && len(parts) == 3 && parts[2] == "notes":
+		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.addNote(w, r, parts[1]) }
+	}
+	return "", nil
 }
 
-// isTicketPath reports whether path is /api/v1/tickets/{key} (no sub-resource).
-func isTicketPath(path string) bool {
-	rest, ok := strings.CutPrefix(strings.TrimSuffix(path, "/"), "/api/v1/tickets/")
-	return ok && rest != "" && !strings.Contains(rest, "/")
-}
-
-func (h *Handler) patchTicket(w http.ResponseWriter, r *http.Request) {
+// decodeWrite is the gate every write goes through: it rejects cross-site and
+// non-JSON requests, then decodes exactly one JSON object into dst, refusing
+// unknown fields so that widening a route is a deliberate change. On failure it
+// has already written the response.
+func decodeWrite(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if !sameOrigin(r) {
 		writeError(w, http.StatusForbidden, "forbidden", "cross-site requests are not permitted")
-		return
+		return false
 	}
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "invalid_request", "Content-Type must be application/json")
-		return
+		return false
 	}
-
-	key := strings.TrimPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/api/v1/tickets/")
-	projectKey := r.URL.Query().Get("project")
-	if err := validateProjectKey(projectKey); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-	if err := validateTicketKey(key); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
-		return
-	}
-
-	var patch ticketStatusPatch
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxWriteBody))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&patch); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "body must be a JSON object with revision, status and optional reason")
-		return
+	err := decoder.Decode(dst)
+	if err == nil {
+		// Only whitespace may follow the object.
+		if _, trailing := decoder.Token(); !errors.Is(trailing, io.EOF) {
+			err = errors.New("body must contain a single JSON object")
+			if tooLarge := (*http.MaxBytesError)(nil); errors.As(trailing, &tooLarge) {
+				err = trailing
+			}
+		}
 	}
-	if decoder.More() {
-		writeError(w, http.StatusBadRequest, "invalid_request", "body must contain a single JSON object")
-		return
+	if err == nil {
+		return true
 	}
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "invalid_request", fmt.Sprintf("request body must be at most %d KB", maxWriteBody>>10))
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body: "+strings.TrimPrefix(err.Error(), "json: "))
+	return false
+}
 
-	// Validate here so that whatever the service still rejects is a real server error.
-	if patch.Revision == nil || *patch.Revision < 1 {
-		writeError(w, http.StatusBadRequest, "invalid_request", "revision is required; read the ticket first")
-		return
-	}
-	if patch.Status == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "status is required")
-		return
-	}
-	status := domain.Status(strings.ToLower(strings.TrimSpace(*patch.Status)))
-	if !status.Valid() {
-		writeError(w, http.StatusBadRequest, "invalid_request", "invalid ticket status")
-		return
-	}
-	var reason *string
-	if patch.Reason != nil && strings.TrimSpace(*patch.Reason) != "" {
-		value := strings.TrimSpace(*patch.Reason)
-		reason = &value
-	}
-	if status == domain.StatusCancelled && reason == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "a reason is required to cancel a ticket")
-		return
-	}
-	if status != domain.StatusCancelled && reason != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "a reason is only accepted when cancelling")
-		return
-	}
+// The handlers below validate user input themselves, so that whatever the
+// service still rejects (other than not found and conflicts) is a real server
+// error.
 
-	ticket, err := h.svc.UpdateTicket(r.Context(), service.TicketUpdateInput{
-		ProjectKey: projectKey,
-		Key:        key,
-		Status:     &status,
-		Reason:     reason,
-		Revision:   patch.Revision,
-	})
+func badRequest(w http.ResponseWriter, message string) {
+	writeError(w, http.StatusBadRequest, "invalid_request", message)
+}
+
+type projectCreate struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
+	var body projectCreate
+	if !decodeWrite(w, r, &body) {
+		return
+	}
+	key := domain.NormalizeProjectKey(body.Key)
+	if err := domain.ValidateProjectKey(key); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	if domain.NormalizeName(body.Name) == "" {
+		badRequest(w, "project name is required")
+		return
+	}
+	project, err := h.svc.CreateProject(r.Context(), key, body.Name)
+	if errors.Is(err, sqlite.ErrAlreadyExists) {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("a project with key %s already exists", key))
+		return
+	}
 	if err != nil {
-		if errors.Is(err, sqlite.ErrConflict) {
-			writeError(w, http.StatusConflict, "conflict", "the ticket changed since it was read; reload and try again")
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, project)
+}
+
+type areaCreate struct {
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+func (h *Handler) createArea(w http.ResponseWriter, r *http.Request, projectKey string) {
+	var body areaCreate
+	if !decodeWrite(w, r, &body) {
+		return
+	}
+	if err := validateProjectKey(projectKey); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	name := domain.NormalizeName(body.Name)
+	if name == "" {
+		badRequest(w, "area name is required")
+		return
+	}
+	source := strings.TrimSpace(body.Slug)
+	if source == "" {
+		source = name
+	}
+	slug, err := domain.Slugify(source)
+	if err != nil {
+		badRequest(w, "area "+err.Error())
+		return
+	}
+	area, err := h.svc.CreateArea(r.Context(), projectKey, name, slug)
+	if errors.Is(err, sqlite.ErrAlreadyExists) {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an area with slug %s already exists", slug))
+		return
+	}
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, area)
+}
+
+type ticketCreate struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Area        string `json:"area"`
+	Type        string `json:"type"`
+	Priority    string `json:"priority"`
+	Parent      string `json:"parent"`
+}
+
+func (h *Handler) createTicket(w http.ResponseWriter, r *http.Request) {
+	var body ticketCreate
+	if !decodeWrite(w, r, &body) {
+		return
+	}
+	projectKey := r.URL.Query().Get("project")
+	if err := validateProjectKey(projectKey); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	if domain.NormalizeName(body.Title) == "" {
+		badRequest(w, "ticket title is required")
+		return
+	}
+	if !validType(body.Type) {
+		badRequest(w, "invalid ticket type")
+		return
+	}
+	if !validPriority(body.Priority) {
+		badRequest(w, "invalid ticket priority")
+		return
+	}
+	area := strings.TrimSpace(body.Area)
+	if area != "" {
+		if _, err := domain.Slugify(area); err != nil {
+			badRequest(w, "area "+err.Error())
 			return
 		}
+	}
+	parent := strings.TrimSpace(body.Parent)
+	if parent != "" {
+		if err := validateTicketKey(parent); err != nil {
+			badRequest(w, "parent "+err.Error())
+			return
+		}
+	}
+	ticket, err := h.svc.CreateTicket(r.Context(), service.TicketCreateInput{
+		ProjectKey:  projectKey,
+		AreaSlug:    area,
+		ParentKey:   parent,
+		Title:       body.Title,
+		Description: body.Description,
+		Type:        domain.TicketType(body.Type),
+		Priority:    domain.Priority(body.Priority),
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, ticket)
+}
+
+// ticketPatch changes only the fields present. Revision is always required.
+type ticketPatch struct {
+	Revision    *int64  `json:"revision"`
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+	Area        *string `json:"area"` // slug; "" clears it
+	Type        *string `json:"type"`
+	Priority    *string `json:"priority"`
+	Flagged     *bool   `json:"flagged"`
+	Status      *string `json:"status"`
+	Reason      *string `json:"reason"` // only with status cancelled
+}
+
+// update validates the patch and converts it to the service input.
+func (p ticketPatch) update() (service.TicketUpdateInput, error) {
+	input := service.TicketUpdateInput{Revision: p.Revision, Description: p.Description, Flagged: p.Flagged}
+	if p.Revision == nil || *p.Revision < 1 {
+		return input, errors.New("revision is required; read the ticket first")
+	}
+	var reason *string
+	if p.Reason != nil && strings.TrimSpace(*p.Reason) != "" {
+		value := strings.TrimSpace(*p.Reason)
+		reason = &value
+	}
+	if p.Title == nil && p.Description == nil && p.Area == nil && p.Type == nil && p.Priority == nil && p.Flagged == nil && p.Status == nil && reason == nil {
+		return input, errors.New("nothing to change; pass title, description, area, type, priority, flagged or status")
+	}
+	if p.Title != nil {
+		if domain.NormalizeName(*p.Title) == "" {
+			return input, errors.New("ticket title is required")
+		}
+		input.Title = p.Title
+	}
+	if p.Area != nil {
+		if strings.TrimSpace(*p.Area) != "" {
+			if _, err := domain.Slugify(*p.Area); err != nil {
+				return input, fmt.Errorf("area %w", err)
+			}
+		}
+		input.AreaSlug = p.Area
+	}
+	if p.Type != nil {
+		value := domain.TicketType(strings.ToLower(strings.TrimSpace(*p.Type)))
+		if !value.Valid() {
+			return input, errors.New("invalid ticket type")
+		}
+		input.Type = &value
+	}
+	if p.Priority != nil {
+		value := domain.Priority(strings.ToLower(strings.TrimSpace(*p.Priority)))
+		if !value.Valid() {
+			return input, errors.New("invalid ticket priority")
+		}
+		input.Priority = &value
+	}
+	if p.Status != nil {
+		value := domain.Status(strings.ToLower(strings.TrimSpace(*p.Status)))
+		if !value.Valid() {
+			return input, errors.New("invalid ticket status")
+		}
+		input.Status = &value
+		if value == domain.StatusCancelled && reason == nil {
+			return input, errors.New("a reason is required to cancel a ticket")
+		}
+	}
+	if reason != nil && (input.Status == nil || *input.Status != domain.StatusCancelled) {
+		return input, errors.New("a reason is only accepted when cancelling")
+	}
+	input.Reason = reason
+	return input, nil
+}
+
+func (h *Handler) patchTicket(w http.ResponseWriter, r *http.Request, key string) {
+	var patch ticketPatch
+	if !decodeWrite(w, r, &patch) {
+		return
+	}
+	projectKey, ok := ticketScope(w, r, key)
+	if !ok {
+		return
+	}
+	input, err := patch.update()
+	if err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	input.ProjectKey, input.Key = projectKey, key
+	ticket, err := h.svc.UpdateTicket(r.Context(), input)
+	if errors.Is(err, sqlite.ErrConflict) {
+		writeError(w, http.StatusConflict, "conflict", "the ticket changed since it was read; reload and try again")
+		return
+	}
+	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, ticket)
+}
+
+type noteCreate struct {
+	Body  string `json:"body"`
+	Actor string `json:"actor"`
+}
+
+// addNote appends a note. Notes don't change the ticket, so no revision is needed.
+func (h *Handler) addNote(w http.ResponseWriter, r *http.Request, key string) {
+	var body noteCreate
+	if !decodeWrite(w, r, &body) {
+		return
+	}
+	projectKey, ok := ticketScope(w, r, key)
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(body.Body) == "" {
+		badRequest(w, "note body is required")
+		return
+	}
+	actor := strings.TrimSpace(body.Actor)
+	if actor == "" {
+		actor = defaultActor
+	}
+	note, err := h.svc.AddTicketNote(r.Context(), projectKey, key, body.Body, &actor)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, note)
+}
+
+// ticketScope validates the project query parameter and ticket key of a
+// ticket write.
+func ticketScope(w http.ResponseWriter, r *http.Request, key string) (string, bool) {
+	projectKey := r.URL.Query().Get("project")
+	if err := validateProjectKey(projectKey); err != nil {
+		badRequest(w, err.Error())
+		return "", false
+	}
+	if err := validateTicketKey(key); err != nil {
+		badRequest(w, err.Error())
+		return "", false
+	}
+	return projectKey, true
 }
 
 // sameOrigin rejects requests a browser makes on behalf of another site. The
