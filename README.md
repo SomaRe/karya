@@ -1,6 +1,6 @@
 # Karya
 
-Karya is a project tracker for one person and their AI agents. It uses a SQLite-backed CLI, an embedded web UI (browsing, plus status changes), and an optional token-protected MCP endpoint so agents on other devices can share one tracker. Project-scoped CLI commands can resolve a persisted working-directory context.
+Karya is a project tracker for one person and their AI agents. It uses a SQLite-backed CLI, an embedded web UI (browsing and editing), and an optional token-protected MCP endpoint so agents on other devices can share one tracker. Project-scoped CLI commands can resolve a persisted working-directory context.
 
 ## Architecture
 
@@ -9,7 +9,7 @@ Karya is a project tracker for one person and their AI agents. It uses a SQLite-
 - Project keys: uppercase alphanumeric, for example `KARYA` or `APP2`
 - Ticket keys: `<PROJECT_KEY>-<number>`, for example `KARYA-42`
 - No migration or backward compatibility: the SQLite implementation does not read, import, or preserve the former filesystem layout.
-- Writes go through the CLI or the MCP endpoint. The web UI can only change a ticket's status (board drag or the ticket panel), through one revision-checked HTTP route; everything else in the UI and HTTP API is read-only.
+- Agents write through the CLI or the MCP endpoint. The user can also create and edit in the web UI. Only the CLI deletes.
 
 Ticket enums:
 
@@ -76,7 +76,7 @@ karya ticket list --project OTHER --json
 
 ## Web UI
 
-`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing, with one exception: `PATCH /api/v1/tickets/{KEY}?project=P` with JSON `{"revision": n, "status": "...", "reason": "..."}` changes a ticket's status. It needs the revision from a read (409 if the ticket changed since), takes only `status` and `reason` (cancelling needs a reason), and rejects cross-site requests: the body must be `application/json`, and `Sec-Fetch-Site` must be `same-origin` (or `Origin` must match the host), because the Tailscale address has no login and the public one relies on a Cloudflare Access cookie. Create, edit other fields, add notes and delete through the CLI or MCP.
+`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for the user: browsing, creating and editing. Nothing can be deleted through them.
 
 The UI is a Svelte 5 + Vite + TypeScript app in `web/`, styled with Tailwind v4 and shadcn-svelte (components copied into `web/src/lib/components/ui/`). It builds into `cmd/web/`, which the Go binary embeds, so the server needs no Node at runtime. The built files are committed, so `go build` alone produces a working binary.
 
@@ -90,7 +90,9 @@ cd web && npm run dev
 cd web && npm run check   # svelte-check + tsc
 ```
 
-Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the ticket panel has a status picker for touch screens; the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+
+Editing: the ticket panel edits the title (click it) and the markdown description (with a preview), has pickers for status, priority, type and area, a flag toggle, and a form for adding notes (Ctrl/Cmd+Enter submits). "New ticket" in a project's header creates a ticket, optionally under a parent; the + beside Projects in the sidebar creates a project; areas are created from any area picker. Every ticket edit sends the revision on screen, so a change made elsewhere in the meantime is reported and reloaded instead of overwritten. Unsaved panel text survives closing the panel, not reloading the page; if the field it edits has changed since, replacing it takes an explicit choice.
 
 ## MCP Server
 
@@ -112,7 +114,21 @@ claude mcp add --transport http karya http://<server>:8787/mcp \
 - Tools: `list_projects`, `create_project`, `list_areas`, `create_area`, `list_tickets`, `get_ticket` (with notes), `create_ticket`, `update_ticket` (requires `revision`), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
 - The web UI is unauthenticated. Expose it beyond localhost or a private network only behind an access proxy such as Cloudflare Access.
 
-The API includes `GET|HEAD /api/v1/projects`, project and Area detail routes, `GET|HEAD /api/v1/tickets`, `GET|HEAD /api/v1/tickets/{key}`, and `GET|HEAD /api/v1/tickets/{key}/notes`. Ticket routes require an explicit `project` query parameter.
+## HTTP API
+
+Reads are `GET|HEAD` on `/api/v1/projects`, `/api/v1/projects/{KEY}`, `/api/v1/projects/{KEY}/areas`, `/api/v1/tickets?project=P`, `/api/v1/tickets/{KEY}?project=P` and `/api/v1/tickets/{KEY}/notes?project=P`. Ticket routes require the `project` query parameter.
+
+The web UI writes through these routes. They wrap the same service methods as the CLI and MCP:
+
+| Route | JSON body | Success |
+| --- | --- | --- |
+| `POST /api/v1/projects` | `key`, `name` | 201, project |
+| `POST /api/v1/projects/{KEY}/areas` | `name`, `slug?` | 201, area |
+| `POST /api/v1/tickets?project=P` | `title`, `description?`, `area?`, `type?`, `priority?`, `parent?` | 201, ticket |
+| `PATCH /api/v1/tickets/{KEY}?project=P` | `revision`, and at least one of `title`, `description`, `area` (slug; `""` clears), `type`, `priority`, `flagged`, `status`; `reason` with `cancelled` only | 200, ticket |
+| `POST /api/v1/tickets/{KEY}/notes?project=P` | `body`, `actor?` (default `web`) | 201, note |
+
+Every write must be same-origin: `Sec-Fetch-Site` must be `same-origin` or `none` (without it, an `Origin`, if sent, must match the host), else 403. This matters because the Tailscale address has no login and the public one relies on a Cloudflare Access cookie. The body must be `application/json` (415), one object of at most 256 KB (413), with no unknown fields (400). Other errors are 400 for invalid input, 404 for something that doesn't exist, and 409 for a stale `revision` or a duplicate key or slug. There are no delete routes, and every other method answers 405.
 
 ## Agent Workflow
 

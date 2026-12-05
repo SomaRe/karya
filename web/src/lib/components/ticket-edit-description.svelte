@@ -1,0 +1,69 @@
+<script lang="ts">
+  import PencilIcon from '@lucide/svelte/icons/pencil'
+  import MarkdownEditor from '$lib/components/markdown-editor.svelte'
+  import StaleNotice from '$lib/components/stale-notice.svelte'
+  import { Button } from '$lib/components/ui/button/index.js'
+  import type { Ticket, TicketPatch } from '$lib/api'
+  import { drafts } from '$lib/drafts.svelte'
+  import { renderMarkdown } from '$lib/markdown'
+
+  let {
+    ticket,
+    saving,
+    save,
+  }: { ticket: Ticket; saving: boolean; save: (patch: TicketPatch) => Promise<boolean> } = $props()
+
+  const id = $derived(`description:${ticket.key}`)
+  const draft = $derived(drafts.get(id))
+  const stale = $derived(!!draft && draft.base !== ticket.description)
+  const rendered = $derived(ticket.description ? renderMarkdown(ticket.description) : '')
+
+  const edit = () => drafts.set(id, { text: ticket.description, base: ticket.description })
+  const cancel = () => drafts.delete(id)
+  const type = (text: string) => draft && drafts.set(id, { text, base: draft.base })
+
+  async function submit(replace = false) {
+    // A stale draft is only saved through the explicit "replace" button.
+    if (!draft || saving || (stale && !replace)) return
+    if (draft.text === ticket.description) return void cancel()
+    const target = id
+    if (await save({ description: draft.text })) drafts.delete(target)
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      // Escape leaves the editor open if that would throw away typing.
+      event.preventDefault()
+      if (draft?.text === draft?.base) cancel()
+    }
+  }
+</script>
+
+<section>
+  <div class="mb-2 flex min-h-7 items-center justify-between">
+    <h3 class="text-muted-foreground text-xs font-medium tracking-wide uppercase">Description</h3>
+    {#if !draft}
+      <Button size="xs" variant="ghost" onclick={edit} aria-label="Edit description"><PencilIcon />Edit</Button>
+    {/if}
+  </div>
+  {#if draft}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="grid gap-2" data-editor onkeydown={keydown}>
+      <MarkdownEditor value={draft.text} oninput={type} onsubmit={() => submit()} label="Description" rows={10} autofocus class="min-h-48" />
+      {#if stale}
+        <StaleNotice what="description" current={ticket.description} ondiscard={cancel} onreplace={() => submit(true)} disabled={saving} />
+      {/if}
+      <div class="flex items-center gap-2">
+        {#if !stale}
+          <Button size="sm" onclick={() => submit()} disabled={saving}>Save description</Button>
+        {/if}
+        <Button size="sm" variant="ghost" onclick={cancel}>Cancel</Button>
+        <span class="text-muted-foreground ml-auto hidden text-xs sm:inline">Ctrl/⌘ + Enter saves</span>
+      </div>
+    </div>
+  {:else if rendered}
+    <div class="markdown">{@html rendered}</div>
+  {:else}
+    <p class="text-muted-foreground text-sm">No description.</p>
+  {/if}
+</section>

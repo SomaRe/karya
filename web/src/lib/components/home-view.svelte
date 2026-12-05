@@ -18,7 +18,7 @@
   // The API lists one project at a time; there are few enough projects to ask each in parallel.
   $effect(() => {
     if (!projects.length) return
-    void changes.version // reload after a status change made from the panel
+    void changes.version // reload after a write made from the panel or a dialog
     const controller = new AbortController()
     loading = !tickets.length
     Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal)))

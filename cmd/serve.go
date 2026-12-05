@@ -35,7 +35,9 @@ func init() {
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the Karya web UI and, optionally, the MCP endpoint",
-	Long: `Start the web UI and HTTP API (read-only except ticket status changes).
+	Long: `Start the web UI and HTTP API, where the user browses, creates projects,
+areas, tickets and notes, and edits tickets. Nothing can be deleted there. Writes
+are accepted only from the UI's own origin; the UI has no login of its own.
 
 With --mcp-token-file, also serve MCP (streamable HTTP) at /mcp for agents. MCP
 requests must send "Authorization: Bearer <token>" with a token from that file.`,

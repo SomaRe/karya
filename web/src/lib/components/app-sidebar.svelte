@@ -1,9 +1,11 @@
 <script lang="ts">
   import HouseIcon from '@lucide/svelte/icons/house'
+  import PlusIcon from '@lucide/svelte/icons/plus'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import type { Project } from '$lib/api'
   import { router } from '$lib/router.svelte'
+  import { openNewProject } from '$lib/ui-state.svelte'
 
   let { projects, loading }: { projects: Project[]; loading: boolean } = $props()
 
@@ -36,6 +38,16 @@
     </Sidebar.Group>
     <Sidebar.Group>
       <Sidebar.GroupLabel>Projects</Sidebar.GroupLabel>
+      <Sidebar.GroupAction
+        aria-label="New project"
+        title="New project"
+        onclick={() => {
+          sidebar.setOpenMobile(false)
+          openNewProject()
+        }}
+      >
+        <PlusIcon />
+      </Sidebar.GroupAction>
       <Sidebar.GroupContent>
         <Sidebar.Menu>
           {#if loading}
@@ -67,6 +79,6 @@
     </Sidebar.Group>
   </Sidebar.Content>
   <Sidebar.Footer>
-    <p class="text-muted-foreground px-2 text-xs">Drag on the board or use the ticket panel to change status. Other edits go through the CLI or MCP.</p>
+    <p class="text-muted-foreground px-2 text-xs">Create and edit here. Deleting is done with the CLI.</p>
   </Sidebar.Footer>
 </Sidebar.Root>
