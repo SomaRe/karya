@@ -18,18 +18,27 @@ API endpoint are read-only.
 
 1. Run `karya docs` when unfamiliar with the installed Karya version.
 2. Discover the project with `karya project list --json` or `project get`.
-3. Before creating or changing data, list or get the relevant project-scoped
+3. From the project root, run `karya use PROJECT --json` once to select it.
+4. Before creating or changing data, list or get the relevant project-scoped
    Areas and Tickets with `--json`.
-4. Immediately before a Ticket update, get it and retain its `revision`.
-5. Pass that revision to `ticket update --revision`. On a conflict, re-read the
+5. Immediately before a Ticket update, get it and retain its `revision`.
+6. Pass that revision to `ticket update --revision`. On a conflict, re-read the
    Ticket and reconsider the update; never blindly retry stale intent.
-6. Never delete anything unless the user explicitly authorizes that exact
+7. Never delete anything unless the user explicitly authorizes that exact
    destructive action. Deletions require `--yes`.
 
 Use `--json` for agent-consumed output. JSON is written to stdout and errors to
 stderr. Human table output is not a stable machine interface. Project keys are
 uppercase alphanumeric, such as `KARYA`; Ticket keys use `KARYA-42`; Area names
 resolve to lowercase ASCII slugs such as `sync-engine`.
+
+`karya use PROJECT` stores the canonical current directory's association in
+the Karya SQLite database under the user configuration directory. It creates
+no `.karya`, configuration, or other file in the selected directory. Commands
+run there or below it use the nearest associated ancestor. An explicit
+`--project PROJECT` always overrides that context for one invocation without
+changing the saved association. Without either, Karya reports how to pass
+`--project` or run `karya use`.
 
 ## Values And Semantics
 
@@ -63,20 +72,24 @@ karya project list --json
 karya project get KARYA --json
 karya project delete KARYA --yes
 
-# Areas: always include --project
-karya area create "Sync Engine" --project KARYA --json
-karya area list --project KARYA --json
-karya area get sync-engine --project KARYA --json
-karya area delete sync-engine --project KARYA --yes
+# Select this directory, then use contextual project scope
+karya use KARYA --json
+karya area create "Sync Engine" --json
+karya area list --json
+karya area get sync-engine --json
+karya area delete sync-engine --yes
 
-# Tickets: always include --project
-karya ticket create "Repair replay ordering" --project KARYA \
+# Tickets
+karya ticket create "Repair replay ordering" \
   --area sync-engine --type bug --priority high --description "..." --json
-karya ticket list --project KARYA --status backlog --json
-karya ticket get KARYA-42 --project KARYA --json
-karya ticket update KARYA-42 --project KARYA --status in-progress \
+karya ticket list --status backlog --json
+karya ticket get KARYA-42 --json
+karya ticket update KARYA-42 --status in-progress \
   --revision 1 --json
-karya ticket delete KARYA-42 --project KARYA --yes
+karya ticket delete KARYA-42 --yes
+
+# Explicit one-command override
+karya ticket list --project OTHER --json
 ```
 
 `ticket list` accepts `--area`, `--parent`, `--status`, `--type`, `--priority`,
@@ -90,11 +103,11 @@ Parenting is deliberately small: a parent is selected only when creating a
 child, must already exist, and must belong to the same project.
 
 ```bash
-karya ticket create "Cache offline guidance" --project KARYA \
+karya ticket create "Cache offline guidance" \
   --area client --parent KARYA-42 --json
-karya ticket create "Queue deferred submission" --project KARYA \
+karya ticket create "Queue deferred submission" \
   --area client --parent KARYA-42 --json
-karya ticket list --project KARYA --parent KARYA-42 --json
+karya ticket list --parent KARYA-42 --json
 ```
 
 The original can remain active as an umbrella or be cancelled with a reason.
@@ -106,9 +119,9 @@ while children reference it.
 Area movement preserves the Ticket key and is revision-protected:
 
 ```bash
-karya ticket update KARYA-42 --project KARYA \
+karya ticket update KARYA-42 \
   --area client --revision 4 --json
-karya ticket update KARYA-42 --project KARYA \
+karya ticket update KARYA-42 \
   --area="" --revision 5 --json
 ```
 
@@ -124,8 +137,8 @@ not be lost when the Ticket description changes:
 ```bash
 karya ticket note add KARYA-42 \
   "Reproduced after acknowledgement persistence fails." \
-  --project KARYA --actor agent-debug --json
-karya ticket note list KARYA-42 --project KARYA --json
+  --actor agent-debug --json
+karya ticket note list KARYA-42 --json
 ```
 
 Each Note has `id`, `ticket_id`, `kind`, `body`, optional `actor`, and

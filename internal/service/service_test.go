@@ -3,12 +3,85 @@ package service
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/somare/karya/internal/domain"
 	"github.com/somare/karya/internal/sqlite"
 )
+
+func TestProjectContextSelectionResolutionAndCanonicalization(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	createProject(t, service, "APP")
+	createProject(t, service, "OTHER")
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested")
+	deep := filepath.Join(nested, "deep")
+	sibling := filepath.Join(root, "sibling")
+	for _, path := range []string{deep, sibling} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Chdir(root)
+	selected, err := service.UseProject(ctx, "app", ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.ProjectKey != "APP" || selected.Path != root {
+		t.Fatalf("UseProject() = %+v", selected)
+	}
+	resolved, err := service.ResolveProject(ctx, deep)
+	if err != nil || resolved.ProjectKey != "APP" || resolved.Path != root {
+		t.Fatalf("ResolveProject(deep) = %+v, %v", resolved, err)
+	}
+
+	if _, err := service.UseProject(ctx, "OTHER", nested); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err = service.ResolveProject(ctx, deep)
+	if err != nil || resolved.ProjectKey != "OTHER" || resolved.Path != nested {
+		t.Fatalf("nearest nested context = %+v, %v", resolved, err)
+	}
+	resolved, err = service.ResolveProject(ctx, sibling)
+	if err != nil || resolved.ProjectKey != "APP" || resolved.Path != root {
+		t.Fatalf("sibling context = %+v, %v", resolved, err)
+	}
+
+	if _, err := service.UseProject(ctx, "OTHER", root); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err = service.ResolveProject(ctx, root)
+	if err != nil || resolved.ProjectKey != "OTHER" {
+		t.Fatalf("reassociated context = %+v, %v", resolved, err)
+	}
+	if _, err := service.UseProject(ctx, "MISSING", root); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Fatalf("unknown project error = %v, want ErrNotFound", err)
+	}
+	if _, err := service.ResolveProject(ctx, t.TempDir()); !errors.Is(err, ErrNoProjectContext) {
+		t.Fatalf("unselected directory error = %v, want ErrNoProjectContext", err)
+	}
+
+	target := filepath.Join(root, "target")
+	link := filepath.Join(t.TempDir(), "project-link")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("create directory symlink: %v", err)
+	}
+	selected, err = service.UseProject(ctx, "APP", link)
+	if err != nil || selected.Path != target {
+		t.Fatalf("symlink selection = %+v, %v", selected, err)
+	}
+	resolved, err = service.ResolveProject(ctx, filepath.Join(target, "."))
+	if err != nil || resolved.ProjectKey != "APP" || resolved.Path != target {
+		t.Fatalf("canonical resolution = %+v, %v", resolved, err)
+	}
+}
 
 func TestProjectAndAreaKeyAndSlugOperations(t *testing.T) {
 	service := testService(t)

@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/somare/karya/internal/domain"
 	"github.com/somare/karya/internal/sqlite"
 )
+
+var ErrNoProjectContext = errors.New("no project context")
 
 // Service coordinates domain validation with SQLite persistence.
 type Service struct {
@@ -48,6 +52,42 @@ func (s *Service) DeleteProject(ctx context.Context, key string) error {
 		return err
 	}
 	return s.store.DeleteProject(ctx, key)
+}
+
+func (s *Service) UseProject(ctx context.Context, key, path string) (domain.ProjectContext, error) {
+	project, err := s.GetProject(ctx, key)
+	if err != nil {
+		return domain.ProjectContext{}, err
+	}
+	canonicalPath, err := canonicalDirectory(path)
+	if err != nil {
+		return domain.ProjectContext{}, err
+	}
+	projectContext := domain.ProjectContext{ProjectID: project.ID, ProjectKey: project.Key, Path: canonicalPath}
+	if err := s.store.SetProjectContext(ctx, projectContext); err != nil {
+		return domain.ProjectContext{}, err
+	}
+	return projectContext, nil
+}
+
+func (s *Service) ResolveProject(ctx context.Context, path string) (domain.ProjectContext, error) {
+	canonicalPath, err := canonicalDirectory(path)
+	if err != nil {
+		return domain.ProjectContext{}, err
+	}
+	for candidate := canonicalPath; ; candidate = filepath.Dir(candidate) {
+		projectContext, err := s.store.GetProjectContext(ctx, candidate)
+		if err == nil {
+			return projectContext, nil
+		}
+		if !errors.Is(err, sqlite.ErrNotFound) {
+			return domain.ProjectContext{}, err
+		}
+		if parent := filepath.Dir(candidate); parent == candidate {
+			break
+		}
+	}
+	return domain.ProjectContext{}, ErrNoProjectContext
 }
 
 func (s *Service) CreateArea(ctx context.Context, projectKey, name, slug string) (domain.Area, error) {
@@ -358,4 +398,26 @@ func validateTicketFields(title string, ticketType domain.TicketType, priority d
 		return fmt.Errorf("invalid ticket priority %q", priority)
 	}
 	return nil
+}
+
+func canonicalDirectory(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("project context path is required")
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve project context path: %w", err)
+	}
+	canonicalPath, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve project context path: %w", err)
+	}
+	info, err := os.Stat(canonicalPath)
+	if err != nil {
+		return "", fmt.Errorf("stat project context path: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("project context path %q is not a directory", canonicalPath)
+	}
+	return filepath.Clean(canonicalPath), nil
 }

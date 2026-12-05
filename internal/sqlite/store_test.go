@@ -31,11 +31,40 @@ func TestOpenMigratesAndConfiguresDatabase(t *testing.T) {
 	if err := store.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
 		t.Fatal(err)
 	}
-	if version != 2 || foreignKeys != 1 || busyTimeout != 5000 || journalMode != "wal" {
+	if version != schemaVersion || foreignKeys != 1 || busyTimeout != 5000 || journalMode != "wal" {
 		t.Fatalf("version=%d foreign_keys=%d busy_timeout=%d journal_mode=%q", version, foreignKeys, busyTimeout, journalMode)
 	}
 	if store.db.Stats().MaxOpenConnections != 1 {
 		t.Fatalf("MaxOpenConnections = %d, want 1", store.db.Stats().MaxOpenConnections)
+	}
+}
+
+func TestProjectContextsReassociateAndCascadeWithProject(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	first := createProject(t, store, "FIRST", "First")
+	second := createProject(t, store, "SECOND", "Second")
+	path := filepath.Join(string(filepath.Separator), "work", "project")
+
+	if err := store.SetProjectContext(ctx, domain.ProjectContext{ProjectID: first.ID, ProjectKey: first.Key, Path: path}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetProjectContext(ctx, path)
+	if err != nil || got.ProjectID != first.ID || got.ProjectKey != first.Key || got.Path != path {
+		t.Fatalf("GetProjectContext() = %+v, %v", got, err)
+	}
+	if err := store.SetProjectContext(ctx, domain.ProjectContext{ProjectID: second.ID, ProjectKey: second.Key, Path: path}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.GetProjectContext(ctx, path)
+	if err != nil || got.ProjectID != second.ID || got.ProjectKey != second.Key {
+		t.Fatalf("reassociated context = %+v, %v", got, err)
+	}
+	if err := store.DeleteProject(ctx, second.Key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetProjectContext(ctx, path); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("context after project deletion error = %v, want ErrNotFound", err)
 	}
 }
 
@@ -357,6 +386,38 @@ func TestMigratesV1ScopeTickets(t *testing.T) {
 	ticket, err := store.GetTicket(ctx, 1, "APP-1")
 	if err != nil || ticket.Type != domain.TicketTypeTask {
 		t.Fatalf("migrated ticket = %+v, %v", ticket, err)
+	}
+}
+
+func TestMigratesV2ProjectContexts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "karya.db")
+	db, err := sql.Open("sqlite", databaseURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, statements := range [][]string{schemaV1, schemaV2} {
+		for _, statement := range statements {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA user_version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	project := createProject(t, store, "APP", "Application")
+	if err := store.SetProjectContext(ctx, domain.ProjectContext{ProjectID: project.ID, ProjectKey: project.Key, Path: "/tmp/app"}); err != nil {
+		t.Fatalf("store context after v2 migration: %v", err)
 	}
 }
 

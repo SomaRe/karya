@@ -30,13 +30,13 @@ Cancellation requires a nonblank reason. The current reason is stored on the Tic
 
 ## Storage
 
-All persistent application data is stored in SQLite at:
+All persistent application data, including directory-to-project contexts, is stored in SQLite at:
 
 ```text
 ~/.config/karya/karya.db
 ```
 
-This replaces the former filesystem/Markdown design. There is no migration path and no backward compatibility layer: the SQLite implementation must not scan, import, or write the prior project folders, TOML config, YAML frontmatter, or `ticket.md` files.
+This replaces the former filesystem/Markdown design. Directory contexts use canonical paths and never create files in selected repositories. There is no migration path from the former layout and no backward compatibility layer: the SQLite implementation must not scan, import, or write the prior project folders, TOML config, YAML frontmatter, or `ticket.md` files.
 
 ## CLI Contract
 
@@ -44,12 +44,13 @@ The command groups are:
 
 ```text
 project create | list | get | delete
+use
 area    create | list | get | delete
 ticket  create | list | get | update | delete
 ticket note add | list
 ```
 
-Every Area and Ticket command requires `--project <PROJECT_KEY>`, including `get`, `list`, `update`, and `delete`. Karya does not retain or infer an active project.
+`karya use <PROJECT_KEY>` associates the canonical current directory with a validated project. Area and Ticket commands use the nearest associated ancestor when `--project` is omitted. An explicit `--project <PROJECT_KEY>` overrides directory context for that invocation without mutating it. If neither exists, the command explains how to provide one.
 
 Every command that returns a resource or collection supports `--json`. This is the stable machine-readable interface for agents. The CLI is the supported write surface.
 
@@ -60,10 +61,11 @@ Example workflow:
 
 ```bash
 karya project create "Karya" --key KARYA
-karya area create "Architecture" --project KARYA
-karya ticket create "Add SQLite storage" --project KARYA --area architecture --priority high
-karya ticket get KARYA-42 --project KARYA --json
-karya ticket update KARYA-42 --project KARYA --status in-progress --revision 3
+karya use KARYA
+karya area create "Architecture"
+karya ticket create "Add SQLite storage" --area architecture --priority high
+karya ticket get KARYA-42 --json
+karya ticket update KARYA-42 --status in-progress --revision 3
 ```
 
 ## Web UI and API

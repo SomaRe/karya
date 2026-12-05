@@ -2,7 +2,7 @@
 
 ## Product Contract
 
-Karya is a local project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, and an embedded read-only local web UI and HTTP API. There is no authentication, remote service, active-project setting, migration, or backward compatibility with the former filesystem/Markdown store.
+Karya is a local project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, and an embedded read-only local web UI and HTTP API. There is no authentication, remote service, migration from, or backward compatibility with the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
 
 ## Build and Test
 
@@ -28,7 +28,7 @@ Project -> Area -> Ticket
 - Ticket type: `task`, `bug`, `spike`.
 - Ticket updates may use `--revision` for optimistic conflict protection.
 
-All Area and Ticket operations require `--project <PROJECT_KEY>`. Commands that return a resource or collection support `--json`. Tickets support creation-only parents, revision-safe Area moves, cancellation reasons, and append-only timestamped Notes through `ticket note add/list`.
+Run `karya use <PROJECT_KEY>` to associate a project root. Area and Ticket operations use the nearest associated ancestor unless `--project <PROJECT_KEY>` explicitly overrides it for one command. Commands that return a resource or collection support `--json`. Tickets support creation-only parents, revision-safe Area moves, cancellation reasons, and append-only timestamped Notes through `ticket note add/list`.
 
 ## Agent Rules
 

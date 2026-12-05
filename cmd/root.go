@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:           "karya",
 	Short:         "A SQLite-backed tracker for projects, areas, and tickets",
+	Long:          "A SQLite-backed tracker for projects, areas, and tickets.\n\nProject-scoped commands use the nearest working-directory context unless --project overrides it.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
@@ -41,7 +43,11 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 		app = service.New(store)
-		return nil
+		cwd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("get working directory: %w", err)
+		}
+		return resolveCommandProject(cmd, app, cwd)
 	},
 }
 
@@ -96,4 +102,19 @@ func serviceFor(cmd *cobra.Command) (*service.Service, error) {
 
 func commandContext() context.Context {
 	return context.Background()
+}
+
+func resolveCommandProject(cmd *cobra.Command, svc *service.Service, cwd string) error {
+	projectFlag := cmd.Flags().Lookup("project")
+	if projectFlag == nil || cmd.Flags().Changed("project") {
+		return nil
+	}
+	projectContext, err := svc.ResolveProject(commandContext(), cwd)
+	if errors.Is(err, service.ErrNoProjectContext) {
+		return fmt.Errorf("no project selected for %q; pass --project PROJECT or run karya use PROJECT", cwd)
+	}
+	if err != nil {
+		return err
+	}
+	return cmd.Flags().Set("project", projectContext.ProjectKey)
 }

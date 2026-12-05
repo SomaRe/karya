@@ -68,6 +68,13 @@ type Project struct {
 	Name string `json:"name"`
 }
 
+// ProjectContext associates a canonical directory with a project.
+type ProjectContext struct {
+	ProjectID  int64  `json:"-"`
+	ProjectKey string `json:"project_key"`
+	Path       string `json:"path"`
+}
+
 // Normalize canonicalizes fields that users may enter with incidental spacing
 // or lower-case letters.
 func (p *Project) Normalize() {

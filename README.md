@@ -1,6 +1,6 @@
 # Karya
 
-Karya is a local project tracker for one person and their AI agents. It uses a SQLite-backed CLI and an embedded, read-only local web UI. There is no authentication, remote service, or active-project state.
+Karya is a local project tracker for one person and their AI agents. It uses a SQLite-backed CLI and an embedded, read-only local web UI. There is no authentication or remote service. Project-scoped CLI commands can resolve a persisted working-directory context.
 
 ## Architecture
 
@@ -21,30 +21,31 @@ Ticket enums:
 
 ## CLI Contract
 
-Every command that returns a resource or collection accepts `--json` for machine-readable output. All Area and Ticket commands require an explicit `--project <PROJECT_KEY>`; there is no implicit active project. Use `--db <path>` to override the default database location, such as in a test environment.
+Every command that returns a resource or collection accepts `--json` for machine-readable output. Run `karya use <PROJECT_KEY>` from a project root to associate its canonical path with that project. Karya stores the association in its SQLite database outside the repository and creates no repository file. Area and Ticket commands resolve the nearest associated ancestor; `--project <PROJECT_KEY>` remains an explicit one-command override and does not change saved context. Without either scope, Karya returns an actionable error. Use `--db <path>` to override the database location, including its contexts, in a test environment.
 
 ```text
 karya project create <name> --key <PROJECT_KEY> [--json]
 karya project list [--json]
 karya project get <PROJECT_KEY> [--json]
 karya project delete <PROJECT_KEY> --yes
+karya use <PROJECT_KEY> [--json]
 
-karya area create <name> --project <PROJECT_KEY> [--slug <slug>] [--json]
-karya area list --project <PROJECT_KEY> [--json]
-karya area get <area> --project <PROJECT_KEY> [--json]
-karya area delete <area> --project <PROJECT_KEY> --yes
+karya area create <name> [--project <PROJECT_KEY>] [--slug <slug>] [--json]
+karya area list [--project <PROJECT_KEY>] [--json]
+karya area get <area> [--project <PROJECT_KEY>] [--json]
+karya area delete <area> [--project <PROJECT_KEY>] --yes
 
-karya ticket create <title> --project <PROJECT_KEY> [--area <area>] [--parent <TICKET_KEY>] \
+karya ticket create <title> [--project <PROJECT_KEY>] [--area <area>] [--parent <TICKET_KEY>] \
   [--description <text>] [--type task|bug|spike] [--priority low|medium|high] [--json]
-karya ticket list --project <PROJECT_KEY> [--area <area>] [--parent <TICKET_KEY>] [--status <status>] \
+karya ticket list [--project <PROJECT_KEY>] [--area <area>] [--parent <TICKET_KEY>] [--status <status>] \
   [--type <type>] [--priority <priority>] [--search <text>] [--flagged=true|false] [--json]
-karya ticket get <TICKET_KEY> --project <PROJECT_KEY> [--json]
-karya ticket update <TICKET_KEY> --project <PROJECT_KEY> [--title <title>] [--description <text>] \
+karya ticket get <TICKET_KEY> [--project <PROJECT_KEY>] [--json]
+karya ticket update <TICKET_KEY> [--project <PROJECT_KEY>] [--title <title>] [--description <text>] \
   [--area <area>] [--type <type>] [--priority <priority>] [--status <status>] \
   [--reason <text>] [--flagged=true|false] [--revision <revision>] [--json]
-karya ticket note add <TICKET_KEY> <body> --project <PROJECT_KEY> [--actor <label>] [--json]
-karya ticket note list <TICKET_KEY> --project <PROJECT_KEY> [--json]
-karya ticket delete <TICKET_KEY> --project <PROJECT_KEY> --yes
+karya ticket note add <TICKET_KEY> <body> [--project <PROJECT_KEY>] [--actor <label>] [--json]
+karya ticket note list <TICKET_KEY> [--project <PROJECT_KEY>] [--json]
+karya ticket delete <TICKET_KEY> [--project <PROJECT_KEY>] --yes
 ```
 
 `ticket update --revision <revision>` provides optimistic conflict protection. Supply the revision returned by a preceding `ticket get` or `ticket list`; the update must fail if the ticket has changed since that revision was read.
@@ -58,15 +59,19 @@ karya ticket delete <TICKET_KEY> --project <PROJECT_KEY> --yes
 karya project create "Karya" --key KARYA
 karya project get KARYA --json
 
-# Areas and tickets are always explicitly scoped to a project.
-karya area create "Architecture" --project KARYA
-karya ticket create "Add SQLite storage" --project KARYA --area architecture \
+# Associate this project root once, then use contextual scope.
+karya use KARYA --json
+karya area create "Architecture"
+karya ticket create "Add SQLite storage" --area architecture \
   --type task --priority high
-karya ticket list --project KARYA --status backlog --json
+karya ticket list --status backlog --json
 
 # Read before updating, then protect the update with the observed revision.
-karya ticket get KARYA-42 --project KARYA --json
-karya ticket update KARYA-42 --project KARYA --status in-progress --revision 3
+karya ticket get KARYA-42 --json
+karya ticket update KARYA-42 --status in-progress --revision 3
+
+# Override context for one command without changing it.
+karya ticket list --project OTHER --json
 ```
 
 ## Web UI
@@ -81,9 +86,10 @@ Agents use the CLI, not SQLite or the web API, to mutate tracker data:
 
 1. Run `karya docs` to print the complete guide for the installed binary.
 2. Discover the project with `karya project list --json` or `karya project get <key> --json`.
-3. Before creating or changing an Area or Ticket, list or get the relevant project-scoped records with `--json`.
-4. For ticket updates, read the ticket first and pass its revision with `--revision`; re-read and reconsider after a conflict rather than blindly retrying.
-5. Run `delete` only when the user explicitly requests a destructive operation.
+3. Select the project root with `karya use <key> --json` when it has no context yet.
+4. Before creating or changing an Area or Ticket, list or get the relevant project-scoped records with `--json`.
+5. For ticket updates, read the ticket first and pass its revision with `--revision`; re-read and reconsider after a conflict rather than blindly retrying.
+6. Run `delete` only when the user explicitly requests a destructive operation.
 
 ## Development
 

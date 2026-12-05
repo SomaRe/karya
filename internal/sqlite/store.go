@@ -22,6 +22,8 @@ var (
 	ErrAlreadyExists = errors.New("already exists")
 )
 
+const schemaVersion = 3
+
 // Store is a SQLite-backed Karya data store.
 type Store struct {
 	db *sql.DB
@@ -96,8 +98,8 @@ func (s *Store) configureAndMigrate(ctx context.Context) error {
 	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if version > 2 {
-		return fmt.Errorf("database schema version %d is newer than supported version 2", version)
+	if version > schemaVersion {
+		return fmt.Errorf("database schema version %d is newer than supported version %d", version, schemaVersion)
 	}
 	if version == 0 {
 		for _, statement := range schemaV1 {
@@ -117,6 +119,17 @@ func (s *Store) configureAndMigrate(ctx context.Context) error {
 			}
 		}
 		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
+		version = 2
+	}
+	if version == 2 {
+		for _, statement := range schemaV3 {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema version 3: %w", err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
 			return fmt.Errorf("set schema version: %w", err)
 		}
 	}
@@ -180,6 +193,14 @@ var schemaV2 = []string{
 	`CREATE INDEX ticket_notes_ticket_created_idx ON ticket_notes(ticket_id, created_at, id)`,
 }
 
+var schemaV3 = []string{
+	`CREATE TABLE project_contexts (
+		path TEXT PRIMARY KEY,
+		project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE
+	)`,
+	`CREATE INDEX project_contexts_project_id_idx ON project_contexts(project_id)`,
+}
+
 func (s *Store) CreateProject(ctx context.Context, project domain.Project) (domain.Project, error) {
 	project.Normalize()
 	if err := project.Validate(); err != nil {
@@ -232,6 +253,32 @@ func (s *Store) DeleteProject(ctx context.Context, key string) error {
 		return classifyError(err)
 	}
 	return requireAffected(result, "project")
+}
+
+func (s *Store) SetProjectContext(ctx context.Context, projectContext domain.ProjectContext) error {
+	if projectContext.ProjectID <= 0 {
+		return errors.New("project context project ID must be positive")
+	}
+	if strings.TrimSpace(projectContext.Path) == "" {
+		return errors.New("project context path is required")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO project_contexts (path, project_id) VALUES (?, ?)
+		ON CONFLICT(path) DO UPDATE SET project_id = excluded.project_id`, projectContext.Path, projectContext.ProjectID)
+	if err != nil {
+		return classifyError(err)
+	}
+	return nil
+}
+
+func (s *Store) GetProjectContext(ctx context.Context, path string) (domain.ProjectContext, error) {
+	var projectContext domain.ProjectContext
+	err := s.db.QueryRowContext(ctx, `SELECT c.project_id, p.key, c.path
+		FROM project_contexts c JOIN projects p ON p.id = c.project_id
+		WHERE c.path = ?`, path).Scan(&projectContext.ProjectID, &projectContext.ProjectKey, &projectContext.Path)
+	if err != nil {
+		return domain.ProjectContext{}, notFound(err, "project context")
+	}
+	return projectContext, nil
 }
 
 func (s *Store) CreateArea(ctx context.Context, area domain.Area) (domain.Area, error) {

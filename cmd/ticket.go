@@ -16,8 +16,7 @@ func init() {
 	ticketNoteCmd.AddCommand(ticketNoteAddCmd, ticketNoteListCmd)
 
 	for _, command := range []*cobra.Command{ticketCreateCmd, ticketListCmd, ticketGetCmd, ticketUpdateCmd, ticketDeleteCmd, ticketNoteAddCmd, ticketNoteListCmd} {
-		command.Flags().String("project", "", "Project key")
-		command.MarkFlagRequired("project")
+		command.Flags().String("project", "", "Project key (overrides directory context)")
 	}
 	ticketCreateCmd.Flags().String("area", "", "Area slug")
 	ticketCreateCmd.Flags().String("parent", "", "Parent ticket key")

@@ -15,16 +15,12 @@ var (
 func init() {
 	rootCmd.AddCommand(areaCmd)
 	areaCmd.AddCommand(areaCreateCmd, areaListCmd, areaGetCmd, areaDeleteCmd)
-	areaCreateCmd.Flags().StringVar(&areaCreateProject, "project", "", "Project key")
+	areaCreateCmd.Flags().StringVar(&areaCreateProject, "project", "", "Project key (overrides directory context)")
 	areaCreateCmd.Flags().StringVar(&areaCreateSlug, "slug", "", "Area slug")
-	areaCreateCmd.MarkFlagRequired("project")
-	areaListCmd.Flags().String("project", "", "Project key")
-	areaListCmd.MarkFlagRequired("project")
-	areaGetCmd.Flags().String("project", "", "Project key")
-	areaGetCmd.MarkFlagRequired("project")
-	areaDeleteCmd.Flags().String("project", "", "Project key")
+	areaListCmd.Flags().String("project", "", "Project key (overrides directory context)")
+	areaGetCmd.Flags().String("project", "", "Project key (overrides directory context)")
+	areaDeleteCmd.Flags().String("project", "", "Project key (overrides directory context)")
 	areaDeleteCmd.Flags().Bool("yes", false, "Confirm deletion")
-	areaDeleteCmd.MarkFlagRequired("project")
 	areaDeleteCmd.MarkFlagRequired("yes")
 }
 
