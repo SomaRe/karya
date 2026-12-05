@@ -15,14 +15,45 @@ import (
 	"github.com/somare/karya/internal/service"
 )
 
-const instructions = `Karya is the user's shared project tracker: Project -> optional Area -> Ticket -> append-only Notes.
+// instructions is the guide every MCP client receives on connecting. It is
+// the complete agent guide, so a device needs no other setup to use Karya.
+const instructions = `# Karya
 
-- Find the project first with list_projects; project keys look like KARYA, ticket keys like KARYA-42.
-- Read before you write: list_tickets or get_ticket before creating or changing work, so you don't duplicate it.
-- update_ticket needs the revision from your latest read. On a conflict, read the ticket again and reconsider; never retry blindly.
-- Record findings, decisions, verification results, and handoffs with add_note.
-- Status values: backlog, in-progress, review, done, cancelled (cancelled needs a reason). Priority: low, medium, high. Type: task, bug, spike.
-- There are no delete tools. Deleting is the user's decision, made through the karya CLI on the server.`
+Karya is the user's project tracker, self-hosted on their own server. It is the one place where their projects and the work in them are tracked, whichever device or agent is working. Use it to track work before and while changing code.
+
+## Model
+
+Project -> optional Area -> Ticket -> Notes.
+
+- A project has a key of uppercase letters and digits, such as KARYA. Ticket keys are <PROJECT>-<number>, such as KARYA-42.
+- An area groups related tickets within a project; refer to it by its slug.
+- A ticket may have one parent ticket in the same project, set only when it is created.
+- Notes are permanent, timestamped observations on a ticket. They cannot be edited or removed.
+
+Ticket fields:
+- status: backlog (default), in-progress, review, done, cancelled. Cancelling needs a reason.
+- priority: low, medium (default), high.
+- type: task (default), bug, spike.
+- flagged: true marks a blocker or something needing the user's attention.
+
+## Workflow
+
+1. Find the project with list_projects. If the repository or request doesn't make the project clear, ask the user rather than guess. Create a project only when the user wants one.
+2. Read before you write: list_tickets (filter by status, area or search) and get_ticket, so you reuse a ticket that already covers the request instead of duplicating it.
+3. Otherwise create_ticket with a short title and a description stating the problem, the intended outcome, and how it will be verified. Track separate problems in separate tickets.
+4. When you start work, set the ticket to in-progress. Keep the work within the ticket's scope and open new tickets for adjacent work.
+5. Record findings, decisions, verification results, limitations and handoffs with add_note as you go, so another agent or device can pick the work up. Pass actor to say who is writing, such as claude-laptop.
+6. Set review while the work awaits review, and done only once it is verified and integrated.
+
+## Updating safely
+
+update_ticket requires the revision from your latest read (get_ticket or list_tickets) and changes only the fields you pass. If the ticket changed since you read it, the update fails with a conflict: read it again, reconsider whether your change still applies, and only then retry with the new revision. Never retry blindly. Adding a note does not change the revision.
+
+Ticket tools work out the project from the ticket key, so passing the key alone is enough.
+
+## Deleting
+
+Nothing can be deleted through this connection. If a project, area, ticket or note should go, tell the user; for a ticket that is no longer wanted, cancelling it with a reason is usually right.`
 
 // New returns the MCP server with Karya's tools registered.
 func New(svc *service.Service, version string) *mcp.Server {

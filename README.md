@@ -94,6 +94,7 @@ claude mcp add --transport http karya http://<server>:8787/mcp \
 
 - `--listen host:port` may repeat; without it Karya listens on `127.0.0.1:<port>`.
 - `--mcp-token-file` enables `/mcp`. It holds one token per line (`#` comments allowed), each at least 32 characters, and must be mode `600`. Every MCP request needs `Authorization: Bearer <token>`; without the flag there is no MCP endpoint.
+- Clients receive a complete usage guide as the MCP server instructions when they connect, so a device needs no other setup.
 - Tools: `list_projects`, `create_project`, `list_areas`, `create_area`, `list_tickets`, `get_ticket` (with notes), `create_ticket`, `update_ticket` (requires `revision`), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
 - The web UI is unauthenticated. Expose it beyond localhost or a private network only behind an access proxy such as Cloudflare Access.
 

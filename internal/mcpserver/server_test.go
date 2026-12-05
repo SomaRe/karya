@@ -72,6 +72,19 @@ func call(t *testing.T, session *mcp.ClientSession, name string, args map[string
 	return ""
 }
 
+func TestClientsReceiveTheGuide(t *testing.T) {
+	session := connect(t, testServer(t).URL)
+	got := session.InitializeResult().Instructions
+	if got != instructions {
+		t.Fatalf("instructions = %q", got)
+	}
+	for _, want := range []string{"list_projects", "update_ticket", "revision", "add_note", "cancelled"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("guide does not mention %q", want)
+		}
+	}
+}
+
 func TestToolsHaveNoDelete(t *testing.T) {
 	session := connect(t, testServer(t).URL)
 	res, err := session.ListTools(context.Background(), nil)
