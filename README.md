@@ -78,6 +78,20 @@ karya ticket list --project OTHER --json
 
 `karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing only and remain read-only. Create, update, and delete data through the CLI or MCP, never through the UI or API.
 
+The UI is a Svelte 5 + Vite + TypeScript app in `web/`, styled with Tailwind v4 and shadcn-svelte (components copied into `web/src/lib/components/ui/`). It builds into `cmd/web/`, which the Go binary embeds, so the server needs no Node at runtime. The built files are committed, so `go build` alone produces a working binary.
+
+```bash
+make web            # npm ci + vite build into cmd/web/ (needs Node 22+)
+make build          # go build, embedding whatever is in cmd/web/
+
+# Frontend development: run the API on :8787, then Vite on :5173 with /api proxied to it.
+karya serve &
+cd web && npm run dev
+cd web && npm run check   # svelte-check + tsc
+```
+
+Routes are hash-based (`#/KARYA`, `#/KARYA/KARYA-6`, filters in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+
 ## MCP Server
 
 `karya serve` can also serve MCP (streamable HTTP) at `/mcp`, so agents on any device share one database:

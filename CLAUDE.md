@@ -12,8 +12,9 @@ Karya is a project tracker for a single human and AI agents. Its architecture is
 - Clean: `make clean` removes the built binary.
 - Install: `make install` installs `/usr/local/bin/karya` and requires appropriate privileges.
 - Go binary on this machine: `/usr/local/go/bin/go`.
+- Web UI: `make web` runs `npm ci` and `vite build` in `web/`, writing into `cmd/web/`. Commit the rebuilt `cmd/web/` with the `web/` change. `cd web && npm run check` type-checks it.
 
-Run `make test` after Go changes. Documentation-only changes do not require a build or test run.
+Run `make test` after Go changes. After `web/` changes, run `npm run check`, `make web`, `make build`, and look at the pages headless against a copy of the database (`sqlite3 ~/.config/karya/karya.db ".backup <copy>"`, then `karya serve --db <copy> --port <port>`). Documentation-only changes do not require a build or test run.
 
 ## Target Model
 
@@ -48,7 +49,8 @@ karya/
 ├── main.go                    # entry point
 ├── Makefile                   # build, test, install, clean
 ├── cmd/                       # Cobra root, project, area, ticket, and serve commands
-├── cmd/web/                   # embedded read-only UI assets
+├── cmd/web/                   # built UI (output of `make web`, committed, embedded; never edit by hand)
+├── web/                       # UI source: Svelte 5 + Vite + TS, Tailwind v4, shadcn-svelte
 └── internal/
     ├── api/                   # read-only web API handlers
     ├── mcpserver/             # MCP tools and bearer-token auth for /mcp

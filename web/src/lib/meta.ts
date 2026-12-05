@@ -1,0 +1,66 @@
+import type { Priority, Status, TicketType } from './api'
+
+export const statuses: { value: Status; label: string }[] = [
+  { value: 'backlog', label: 'Backlog' },
+  { value: 'in-progress', label: 'In progress' },
+  { value: 'review', label: 'Review' },
+  { value: 'done', label: 'Done' },
+  { value: 'cancelled', label: 'Cancelled' },
+]
+
+export const priorities: { value: Priority; label: string }[] = [
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+]
+
+export const types: { value: TicketType; label: string }[] = [
+  { value: 'task', label: 'Task' },
+  { value: 'bug', label: 'Bug' },
+  { value: 'spike', label: 'Spike' },
+]
+
+export const statusLabel = (s: Status) => statuses.find((x) => x.value === s)?.label ?? s
+export const priorityLabel = (p: Priority) => priorities.find((x) => x.value === p)?.label ?? p
+export const typeLabel = (t: TicketType) => types.find((x) => x.value === t)?.label ?? t
+
+/** Tailwind classes for the small coloured dot shown next to a status. */
+export const statusDot: Record<Status, string> = {
+  backlog: 'bg-zinc-400 dark:bg-zinc-500',
+  'in-progress': 'bg-blue-500',
+  review: 'bg-amber-500',
+  done: 'bg-emerald-500',
+  cancelled: 'bg-zinc-300 dark:bg-zinc-700',
+}
+
+export const priorityText: Record<Priority, string> = {
+  high: 'text-red-600 dark:text-red-400',
+  medium: 'text-foreground',
+  low: 'text-muted-foreground',
+}
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+export function formatDate(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.valueOf()) ? 'Unknown' : dateFormat.format(date)
+}
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+const units: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 31536000],
+  ['month', 2592000],
+  ['week', 604800],
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+]
+
+export function timeAgo(value: string, now = Date.now()): string {
+  const seconds = (new Date(value).valueOf() - now) / 1000
+  if (Number.isNaN(seconds)) return 'Unknown'
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
+  }
+  return 'just now'
+}

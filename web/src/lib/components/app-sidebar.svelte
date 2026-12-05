@@ -1,0 +1,55 @@
+<script lang="ts">
+  import * as Sidebar from '$lib/components/ui/sidebar/index.js'
+  import { Skeleton } from '$lib/components/ui/skeleton/index.js'
+  import type { Project } from '$lib/api'
+  import { router } from '$lib/router.svelte'
+
+  let { projects, loading }: { projects: Project[]; loading: boolean } = $props()
+
+  const sidebar = Sidebar.useSidebar()
+</script>
+
+<Sidebar.Root>
+  <Sidebar.Header>
+    <a href="#/" class="flex items-center gap-2 px-2 py-1.5">
+      <img src="/favicon.svg" alt="" class="size-6" />
+      <span class="font-semibold tracking-tight">Karya</span>
+    </a>
+  </Sidebar.Header>
+  <Sidebar.Content>
+    <Sidebar.Group>
+      <Sidebar.GroupLabel>Projects</Sidebar.GroupLabel>
+      <Sidebar.GroupContent>
+        <Sidebar.Menu>
+          {#if loading}
+            {#each { length: 5 } as _, i (i)}
+              <Sidebar.MenuItem><Skeleton class="h-8 w-full" /></Sidebar.MenuItem>
+            {/each}
+          {:else}
+            {#each projects as project (project.key)}
+              <Sidebar.MenuItem>
+                <Sidebar.MenuButton isActive={router.route.project === project.key}>
+                  {#snippet child({ props })}
+                    <a
+                      href={router.href({ project: project.key, ticket: null, filters: { ...router.route.filters, area: '' } })}
+                      {...props}
+                      onclick={() => sidebar.setOpenMobile(false)}
+                    >
+                      <span class="truncate">{project.name}</span>
+                      <span class="text-muted-foreground ml-auto font-mono text-[0.6875rem]">{project.key}</span>
+                    </a>
+                  {/snippet}
+                </Sidebar.MenuButton>
+              </Sidebar.MenuItem>
+            {:else}
+              <p class="text-muted-foreground px-2 text-sm">No projects yet.</p>
+            {/each}
+          {/if}
+        </Sidebar.Menu>
+      </Sidebar.GroupContent>
+    </Sidebar.Group>
+  </Sidebar.Content>
+  <Sidebar.Footer>
+    <p class="text-muted-foreground px-2 text-xs">Read-only. Changes go through the CLI or MCP.</p>
+  </Sidebar.Footer>
+</Sidebar.Root>
