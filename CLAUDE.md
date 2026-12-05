@@ -2,7 +2,7 @@
 
 ## Product Contract
 
-Karya is a project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, an embedded web UI and HTTP API that are read-only except for a ticket status change, and an optional bearer-token MCP endpoint (`karya serve --mcp-token-file`) through which agents on other devices share one server. There is no migration from, or backward compatibility with, the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
+Karya is a project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, an embedded web UI and HTTP API through which the user browses, creates and edits (never deletes), and an optional bearer-token MCP endpoint (`karya serve --mcp-token-file`) through which agents on other devices share one server. There is no migration from, or backward compatibility with, the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
 
 ## Build and Test
 
@@ -37,7 +37,7 @@ Run `karya use <PROJECT_KEY>` to associate a project root. Area and Ticket opera
 - Before any mutation, discover the project and list or get the relevant Area or Ticket. Use `--json` for machine-readable discovery.
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
-- The UI and HTTP API are human-browsing surfaces. The only write is `PATCH /api/v1/tickets/{key}` (status and reason, revision required, `internal/api/write.go`). Any new write route must reuse its cross-site check (`sameOrigin` plus JSON Content-Type) and revision handling, and there are no delete routes.
+- The UI and HTTP API are for the user; agents never write through them. Writes (create project, area, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes.
 - MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
 
 ## Target Layout
@@ -52,7 +52,7 @@ karya/
 ├── cmd/web/                   # built UI (output of `make web`, committed, embedded; never edit by hand)
 ├── web/                       # UI source: Svelte 5 + Vite + TS, Tailwind v4, shadcn-svelte
 └── internal/
-    ├── api/                   # web API handlers (read-only, plus write.go: status PATCH)
+    ├── api/                   # web API handlers: reads in handler.go, writes (no deletes) in write.go
     ├── mcpserver/             # MCP tools and bearer-token auth for /mcp
     ├── domain/                # validated entities and enums
     ├── service/               # key-based application operations

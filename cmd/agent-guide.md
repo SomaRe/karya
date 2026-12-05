@@ -12,7 +12,7 @@ decisions attached to a Ticket.
 
 Use the CLI, or the MCP tools when `karya serve` exposes them, for every
 mutation. Never read or write `~/.config/karya/karya.db` directly. The Web UI
-and HTTP API are for the user (they can change a ticket's status there); agents
+and HTTP API are for the user (they can browse, create and edit there); agents
 never write through them.
 
 ## Required Agent Workflow
@@ -159,8 +159,9 @@ If an update fails with `ticket revision: conflict`, another writer changed the
 Ticket. Fetch fresh JSON, compare the new state with the intended change, and
 either adapt or stop. Do not simply substitute the new revision and replay.
 
-Use `--db <path>` only for an explicitly isolated test database. The API is for
-browsing, never mutation, and accepts only GET and HEAD:
+Use `--db <path>` only for an explicitly isolated test database. The HTTP API's
+write routes exist for the user's Web UI; agents use it, if at all, only to
+read, with GET or HEAD:
 
 ```text
 /api/v1/projects

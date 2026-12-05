@@ -1,4 +1,4 @@
-// Typed client for Karya's read-only HTTP API (/api/v1, internal/api/handler.go).
+// Typed client for Karya's HTTP API (/api/v1; reads in internal/api/handler.go, writes in write.go).
 
 export type Status = 'backlog' | 'in-progress' | 'review' | 'done' | 'cancelled'
 export type Priority = 'low' | 'medium' | 'high'
@@ -56,6 +56,29 @@ export interface TicketQuery {
   flagged?: boolean
 }
 
+/** Fields of a ticket edit; only those present change. */
+export interface TicketPatch {
+  title?: string
+  description?: string
+  /** Area slug; "" clears it. */
+  area?: string
+  type?: TicketType
+  priority?: Priority
+  flagged?: boolean
+  status?: Status
+  /** Required, and only accepted, when status is cancelled. */
+  reason?: string
+}
+
+export interface NewTicket {
+  title: string
+  description?: string
+  area?: string
+  parent?: string
+  type?: TicketType
+  priority?: Priority
+}
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -65,8 +88,8 @@ export class ApiError extends Error {
   }
 }
 
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, headers: { Accept: 'application/json' } })
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+  const response = await fetch(path, init)
   const body = await response.json().catch(() => null)
   if (!response.ok) {
     const message = body?.error?.message ?? `Request failed (${response.status})`
@@ -74,6 +97,17 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
   return body as T
 }
+
+const get = <T>(path: string, signal?: AbortSignal) =>
+  request<T>(path, { signal, headers: { Accept: 'application/json' } })
+
+// The server only accepts same-origin JSON writes.
+const send = <T>(method: 'POST' | 'PATCH', path: string, payload: object) =>
+  request<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(payload),
+  })
 
 const enc = encodeURIComponent
 
@@ -93,19 +127,16 @@ export const api = {
   notes: (project: string, key: string, signal?: AbortSignal) =>
     get<Note[]>(`/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, signal),
 
-  /** The one write route: a revision-checked status change. A stale revision fails with status 409. */
-  async setStatus(project: string, key: string, revision: number, status: Status, reason?: string) {
-    const response = await fetch(`/api/v1/tickets/${enc(key)}?project=${enc(project)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(reason ? { revision, status, reason } : { revision, status }),
-    })
-    const body = await response.json().catch(() => null)
-    if (!response.ok) {
-      throw new ApiError(body?.error?.message ?? `Request failed (${response.status})`, response.status)
-    }
-    return body as Ticket
-  },
+  /** A revision-checked edit. A stale revision fails with status 409. */
+  updateTicket: (project: string, key: string, revision: number, patch: TicketPatch) =>
+    send<Ticket>('PATCH', `/api/v1/tickets/${enc(key)}?project=${enc(project)}`, { ...patch, revision }),
+  createTicket: (project: string, ticket: NewTicket) =>
+    send<Ticket>('POST', `/api/v1/tickets?project=${enc(project)}`, ticket),
+  addNote: (project: string, key: string, body: string) =>
+    send<Note>('POST', `/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, { body }),
+  createProject: (key: string, name: string) => send<Project>('POST', '/api/v1/projects', { key, name }),
+  createArea: (project: string, name: string) =>
+    send<Area>('POST', `/api/v1/projects/${enc(project)}/areas`, { name }),
 }
 
 export const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'

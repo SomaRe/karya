@@ -1,6 +1,6 @@
 # Karya Agent Instructions
 
-The Karya data store is SQLite at `~/.config/karya/karya.db`. Agents must not write to the database directly. Use the Karya CLI or the MCP tools for every mutation; the web UI and HTTP API are human-browsing interfaces whose only write is a ticket status change made by the user.
+The Karya data store is SQLite at `~/.config/karya/karya.db`. Agents must not write to the database directly. Use the Karya CLI or the MCP tools for every mutation; the web UI and HTTP API belong to the user, who can browse, create and edit there (not delete). Agents never write through them.
 
 ## Required Workflow
 

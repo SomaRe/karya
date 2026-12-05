@@ -1,18 +1,18 @@
 <script lang="ts">
-  import FlagIcon from '@lucide/svelte/icons/flag'
-  import { Badge } from '$lib/components/ui/badge/index.js'
+  import NoteForm from '$lib/components/note-form.svelte'
+  import TicketEditDescription from '$lib/components/ticket-edit-description.svelte'
+  import TicketEditFields from '$lib/components/ticket-edit-fields.svelte'
+  import TicketEditTitle from '$lib/components/ticket-edit-title.svelte'
   import { Separator } from '$lib/components/ui/separator/index.js'
   import * as Sheet from '$lib/components/ui/sheet/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import StatusBadge from '$lib/components/status-badge.svelte'
-  import { api, isAbort, type Area, type Note, type Ticket } from '$lib/api'
+  import { api, isAbort, type Area, type Note, type Ticket, type TicketPatch } from '$lib/api'
+  import { keepOpenForEditor } from '$lib/editor-escape'
   import { renderMarkdown } from '$lib/markdown'
-  import { formatDate, priorityLabel, priorityText, timeAgo, typeLabel } from '$lib/meta'
+  import { formatDate, timeAgo } from '$lib/meta'
   import CancelDialog from '$lib/components/cancel-dialog.svelte'
-  import * as Select from '$lib/components/ui/select/index.js'
-  import { changeStatus, changes } from '$lib/mutations.svelte'
-  import { statuses } from '$lib/meta'
-  import type { Status } from '$lib/api'
+  import { changes, updateTicket } from '$lib/mutations.svelte'
   import { projectOf, router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
@@ -30,7 +30,7 @@
 
   $effect(() => {
     if (!key) return
-    void changes.version // reload after a status change, here or on the board
+    void changes.version // reload after any write, here or elsewhere in the app
     const controller = new AbortController()
     const current = key
     loading = true
@@ -60,26 +60,23 @@
 
   // Keep showing the previous ticket while the next one loads, but never a different ticket's data as final.
   const shown = $derived(ticket && ticket.key === key ? ticket : null)
-  const areaName = $derived(shown?.area_id ? areas.find((a) => a.id === shown.area_id)?.name : undefined)
-  const description = $derived(shown?.description ? renderMarkdown(shown.description) : '')
-
   let cancelling = $state<Ticket | null>(null)
   let saving = $state(false)
 
-  function pickStatus(value: string) {
-    if (!shown || value === shown.status) return
-    if (value === 'cancelled') {
-      cancelling = shown
-      return
-    }
-    save(shown, value as Status)
-  }
-
-  function save(target: Ticket, status: Status, reason?: string) {
+  /** Saves an edit against the revision on screen. Reports whether it was saved. */
+  async function save(patch: TicketPatch, target: Ticket | null = shown): Promise<boolean> {
+    if (!target) return false
     saving = true
-    changeStatus(target, status, reason)
-      .catch(() => {})
-      .finally(() => (saving = false))
+    try {
+      const updated = await updateTicket(target, patch)
+      // Show the result at once, so the next edit doesn't go out with the old revision.
+      if (ticket?.key === updated.key && ticket.revision < updated.revision) ticket = updated
+      return true
+    } catch {
+      return false // reported in a toast; the views reload
+    } finally {
+      saving = false
+    }
   }
 
   function close(open: boolean) {
@@ -93,6 +90,7 @@
     class="gap-0 overflow-y-auto p-0 outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
     tabindex={-1}
     bind:ref={panel}
+    onEscapeKeydown={keepOpenForEditor}
     onOpenAutoFocus={(e) => {
       // Focus the panel itself rather than the close button, so no focus ring flashes on open.
       e.preventDefault()
@@ -121,28 +119,11 @@
           {/if}
           <span>{shown.key}</span>
         </div>
-        <Sheet.Title class="text-xl leading-snug">{shown.title}</Sheet.Title>
-        <Sheet.Description class="sr-only">Ticket details for {shown.key}</Sheet.Description>
-        <div class="flex flex-wrap items-center gap-2 pt-1">
-          <Select.Root type="single" value={shown.status} onValueChange={pickStatus} disabled={saving}>
-            <Select.Trigger size="sm" class="h-7 rounded-full px-2.5 text-xs" aria-label="Status">
-              <StatusBadge status={shown.status} class="text-xs" />
-            </Select.Trigger>
-            <Select.Content>
-              {#each statuses as option (option.value)}
-                <Select.Item value={option.value} label={option.label}>
-                  <StatusBadge status={option.value} />
-                </Select.Item>
-              {/each}
-            </Select.Content>
-          </Select.Root>
-          <Badge variant="outline" class={priorityText[shown.priority]}>{priorityLabel(shown.priority)} priority</Badge>
-          <Badge variant="outline">{typeLabel(shown.type)}</Badge>
-          {#if areaName}<Badge variant="secondary">{areaName}</Badge>{/if}
-          {#if shown.flagged}
-            <Badge variant="destructive"><FlagIcon class="fill-current" />Flagged</Badge>
-          {/if}
-        </div>
+        {#key shown.key}
+          <TicketEditTitle ticket={shown} {saving} {save} />
+          <Sheet.Description class="sr-only">Ticket details for {shown.key}</Sheet.Description>
+          <TicketEditFields ticket={shown} {areas} {saving} {save} oncancel={() => (cancelling = shown)} />
+        {/key}
       </Sheet.Header>
 
       <div class={cn('space-y-8 p-6 transition-opacity', loading && 'opacity-60')}>
@@ -153,14 +134,9 @@
           </section>
         {/if}
 
-        <section>
-          <h3 class="text-muted-foreground mb-2 text-xs font-medium tracking-wide uppercase">Description</h3>
-          {#if description}
-            <div class="markdown">{@html description}</div>
-          {:else}
-            <p class="text-muted-foreground text-sm">No description.</p>
-          {/if}
-        </section>
+        {#key shown.key}
+          <TicketEditDescription ticket={shown} {saving} {save} />
+        {/key}
 
         {#if children.length}
           <section>
@@ -207,6 +183,9 @@
           {:else}
             <p class="text-muted-foreground text-sm">No notes yet.</p>
           {/if}
+          <div class="mt-5">
+            <NoteForm ticket={shown} />
+          </div>
         </section>
 
         <Separator />
@@ -224,4 +203,4 @@
   </Sheet.Content>
 </Sheet.Root>
 
-<CancelDialog bind:ticket={cancelling} onconfirm={(t, reason) => save(t, 'cancelled', reason)} />
+<CancelDialog bind:ticket={cancelling} onconfirm={(t, reason) => save({ status: 'cancelled', reason }, t)} />

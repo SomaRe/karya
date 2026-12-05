@@ -1,12 +1,15 @@
 <script lang="ts">
   import KanbanIcon from '@lucide/svelte/icons/square-kanban'
   import ListIcon from '@lucide/svelte/icons/list'
+  import PlusIcon from '@lucide/svelte/icons/plus'
+  import AppDialogs from '$lib/components/app-dialogs.svelte'
   import AppSidebar from '$lib/components/app-sidebar.svelte'
   import HomeView from '$lib/components/home-view.svelte'
   import TicketBoard from '$lib/components/ticket-board.svelte'
   import TicketFilters from '$lib/components/ticket-filters.svelte'
   import TicketPanel from '$lib/components/ticket-panel.svelte'
   import TicketTable from '$lib/components/ticket-table.svelte'
+  import { Button } from '$lib/components/ui/button/index.js'
   import { Separator } from '$lib/components/ui/separator/index.js'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
@@ -14,6 +17,7 @@
   import { Toaster } from '$lib/components/ui/sonner/index.js'
   import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
+  import { openNewTicket } from '$lib/ui-state.svelte'
 
   let projects = $state<Project[]>([])
   let projectsLoading = $state(true)
@@ -28,6 +32,7 @@
   const view = $derived(router.route.view)
 
   $effect(() => {
+    void changes.version // a project may have been created
     api
       .projects()
       .then((list) => (projects = list))
@@ -36,9 +41,14 @@
   })
 
   $effect(() => {
-    if (!projectKey) return
-    const controller = new AbortController()
+    void projectKey
     areas = []
+  })
+
+  $effect(() => {
+    if (!projectKey) return
+    void changes.version // an area may have been created
+    const controller = new AbortController()
     api
       .areas(projectKey, controller.signal)
       .then((list) => (areas = list))
@@ -48,7 +58,7 @@
 
   $effect(() => {
     if (!projectKey) return
-    void changes.version // reload after every status change
+    void changes.version // reload after every write
     const query: TicketQuery = { project: projectKey }
     const { status, area, type, priority, flagged, search } = filters
     // The board shows every status as its own column, so it ignores the status filter.
@@ -108,6 +118,10 @@
           <ToggleGroup.Item value="list" aria-label="List view"><ListIcon /></ToggleGroup.Item>
           <ToggleGroup.Item value="board" aria-label="Board view"><KanbanIcon /></ToggleGroup.Item>
         </ToggleGroup.Root>
+        <Button size="sm" onclick={() => openNewTicket(projectKey)} disabled={!project} aria-label="New ticket">
+          <PlusIcon />
+          <span class="hidden sm:inline">New ticket</span>
+        </Button>
       {:else}
         <h1 class="font-semibold">Home</h1>
       {/if}
@@ -139,4 +153,5 @@
 </Sidebar.Provider>
 
 <TicketPanel />
+<AppDialogs />
 <Toaster position="bottom-right" />

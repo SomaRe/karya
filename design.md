@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI and an MCP endpoint as its write interfaces and an embedded web UI for browsing, which can also change a ticket's status. One `karya serve` process can act as the shared server for every device.
+Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI and an MCP endpoint as its agent write interfaces and an embedded web UI where the user browses, creates and edits. One `karya serve` process can act as the shared server for every device.
 
 ## Data Model
 
@@ -52,7 +52,7 @@ ticket note add | list
 
 `karya use <PROJECT_KEY>` associates the canonical current directory with a validated project. Area and Ticket commands use the nearest associated ancestor when `--project` is omitted. An explicit `--project <PROJECT_KEY>` overrides directory context for that invocation without mutating it. If neither exists, the command explains how to provide one.
 
-Every command that returns a resource or collection supports `--json`. This is the stable machine-readable interface for agents. The CLI is the supported write surface.
+Every command that returns a resource or collection supports `--json`. This is the stable machine-readable interface for agents. The CLI is the supported local write surface for agents.
 
 `karya docs` prints the embedded agent guide without opening the database. It
 is the first command an unfamiliar agent should run.
@@ -70,7 +70,7 @@ karya ticket update KARYA-42 --status in-progress --revision 3
 
 ## Web UI and API
 
-`karya serve [--port 8787]` serves the embedded UI locally. The human UI and HTTP API expose project, Area, Ticket, parent, cancellation, and Note data for browsing. Their single write is `PATCH /api/v1/tickets/{key}`: a revision-checked status change (with a reason when cancelling) through the same service method as the CLI and MCP, used by board drag and the ticket panel. It accepts only same-origin JSON requests, because the Tailscale listener has no authentication and the public hostname's Cloudflare Access cookie is ambient. They may not create or delete records, or change other fields. `--listen host:port` (repeatable) replaces the default `127.0.0.1:<port>` binding.
+`karya serve [--port 8787]` serves the embedded UI locally. The UI and HTTP API are the user's surface: they expose project, Area, Ticket, parent, cancellation, and Note data, and let the user create projects, Areas, Tickets and Notes and edit a Ticket's title, description, Area, type, priority, flag and status. Writes go through the same service methods as the CLI and MCP. Ticket edits require the revision that was read, and a conflict is shown rather than overwritten. Every write accepts only same-origin JSON requests, because the Tailscale listener has no authentication and the public hostname's Cloudflare Access cookie is ambient. Nothing can be deleted. `--listen host:port` (repeatable) replaces the default `127.0.0.1:<port>` binding.
 
 ## MCP Endpoint
 
@@ -80,4 +80,4 @@ Tools wrap the service layer one to one, so they share its validation, revision 
 
 ## Agent Safety
 
-Agents must use CLI commands for writes and must never open or modify `karya.db` directly. Before any mutation, an agent discovers the target project and lists or gets the relevant Area or Ticket. Deletes and other destructive actions require explicit user direction. Agents should use `--json` for discovery and use the revision returned by a ticket read when updating a ticket.
+Agents must use CLI commands or MCP tools for writes, never the HTTP API, and must never open or modify `karya.db` directly. Before any mutation, an agent discovers the target project and lists or gets the relevant Area or Ticket. Deletes and other destructive actions require explicit user direction. Agents should use `--json` for discovery and use the revision returned by a ticket read when updating a ticket.
