@@ -1,6 +1,7 @@
 <script lang="ts">
   import HouseIcon from '@lucide/svelte/icons/house'
   import PlusIcon from '@lucide/svelte/icons/plus'
+  import ThemeToggle from '$lib/components/theme-toggle.svelte'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import type { Project } from '$lib/api'
@@ -39,6 +40,7 @@
     <Sidebar.Group>
       <Sidebar.GroupLabel>Projects</Sidebar.GroupLabel>
       <Sidebar.GroupAction
+        class="max-md:top-1 max-md:right-1 max-md:w-10"
         aria-label="New project"
         title="New project"
         onclick={() => {
@@ -80,5 +82,6 @@
   </Sidebar.Content>
   <Sidebar.Footer>
     <p class="text-muted-foreground px-2 text-xs">Create and edit here. Deleting is done with the CLI.</p>
+    <ThemeToggle />
   </Sidebar.Footer>
 </Sidebar.Root>

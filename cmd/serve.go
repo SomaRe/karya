@@ -23,12 +23,14 @@ var (
 	servePort         int
 	serveListen       []string
 	serveMCPTokenFile string
+	serveAllowedHosts []string
 )
 
 func init() {
 	rootCmd.AddCommand(serveCmd)
 	serveCmd.Flags().IntVar(&servePort, "port", 8787, "Port to listen on at 127.0.0.1 when --listen is not given")
 	serveCmd.Flags().StringArrayVar(&serveListen, "listen", nil, "Address to listen on, host:port; repeat for several (default 127.0.0.1:<port>)")
+	serveCmd.Flags().StringArrayVar(&serveAllowedHosts, "allowed-host", nil, "Also accept requests for this Host, e.g. a public hostname behind a tunnel; repeatable (listen addresses and localhost are always accepted)")
 	serveCmd.Flags().StringVar(&serveMCPTokenFile, "mcp-token-file", "", "Enable the MCP endpoint at /mcp, accepting the bearer tokens in this file (one per line)")
 }
 
@@ -40,7 +42,11 @@ areas, tickets and notes, and edits tickets. Nothing can be deleted there. Write
 are accepted only from the UI's own origin; the UI has no login of its own.
 
 With --mcp-token-file, also serve MCP (streamable HTTP) at /mcp for agents. MCP
-requests must send "Authorization: Bearer <token>" with a token from that file.`,
+requests must send "Authorization: Bearer <token>" with a token from that file.
+
+Requests are answered only for the listen addresses (plus localhost for loopback
+listeners) and any --allowed-host names; anything else gets 421, which blocks
+DNS-rebinding pages. Behind a tunnel, pass the public hostname with --allowed-host.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		addrs, err := listenAddresses(serveListen, servePort)
 		if err != nil {
@@ -77,7 +83,9 @@ requests must send "Authorization: Bearer <token>" with a token from that file.`
 			listeners = append(listeners, listener)
 		}
 
-		server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		// Only answer to Karya's own names, so a DNS-rebinding page can't reach it.
+		allowed := append(api.DefaultAllowedHosts(addrs), serveAllowedHosts...)
+		server := &http.Server{Handler: api.HostGuard(allowed, mux), ReadHeaderTimeout: 10 * time.Second}
 		errs := make(chan error, len(listeners))
 		for _, listener := range listeners {
 			mcpNote := ""

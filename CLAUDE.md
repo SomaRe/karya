@@ -37,7 +37,7 @@ Run `karya use <PROJECT_KEY>` to associate a project root. Area and Ticket opera
 - Before any mutation, discover the project and list or get the relevant Area or Ticket. Use `--json` for machine-readable discovery.
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
-- The UI and HTTP API are for the user; agents never write through them. Writes (create project, area, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes.
+- The UI and HTTP API are for the user; agents never write through them. Writes (create project, area, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
 - MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
 
 ## Target Layout

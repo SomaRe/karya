@@ -89,13 +89,14 @@
   }
 </script>
 
-<div class="-mx-4 overflow-x-auto px-4 pb-2 md:-mx-6 md:px-6">
+<!-- Phones scroll one column at a time; the next column peeks in from the right. -->
+<div class="-mx-4 overflow-x-auto px-4 pb-2 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 md:-mx-6 md:px-6">
   <div class="flex items-start gap-3">
     {#each showCancelled ? [...columns, 'cancelled' as Status] : columns as status (status)}
       {@const list = byStatus.get(status) ?? []}
       <section
         class={cn(
-          'bg-muted/40 flex w-72 shrink-0 flex-col rounded-xl border transition-colors xl:w-auto xl:min-w-60 xl:flex-1',
+          'bg-muted/40 flex w-72 shrink-0 flex-col rounded-xl border transition-colors max-md:w-[calc(100vw-4rem)] max-md:snap-start xl:w-auto xl:min-w-60 xl:flex-1',
           over === status && 'border-primary/50 bg-primary/5 ring-primary/20 ring-2',
         )}
         aria-label={statusLabel(status)}
@@ -110,7 +111,7 @@
           {#if status === 'cancelled'}
             <button
               type="button"
-              class="text-muted-foreground hover:text-foreground ml-auto"
+              class="text-muted-foreground hover:text-foreground ml-auto max-md:-my-2.5 max-md:-mr-2 max-md:flex max-md:size-10 max-md:items-center max-md:justify-center"
               aria-label="Hide cancelled"
               onclick={() => (showCancelled = false)}><ChevronLeftIcon class="size-4" /></button
             >
@@ -142,7 +143,7 @@
       <button
         type="button"
         class={cn(
-          'bg-muted/40 text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-2.5 text-sm transition-colors [writing-mode:vertical-rl]',
+          'bg-muted/40 text-muted-foreground hover:text-foreground flex shrink-0 items-center gap-1.5 rounded-xl border px-2 py-2.5 text-sm transition-colors [writing-mode:vertical-rl] max-md:min-w-10 max-md:snap-start max-md:justify-center',
           dragged && 'min-h-40',
           over === 'cancelled' && 'border-destructive/50 bg-destructive/5 text-destructive',
         )}

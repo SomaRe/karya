@@ -1,13 +1,18 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import SearchIcon from '@lucide/svelte/icons/search'
+  import FilterIcon from '@lucide/svelte/icons/list-filter'
   import XIcon from '@lucide/svelte/icons/x'
-  import { Button } from '$lib/components/ui/button/index.js'
+  import { Badge } from '$lib/components/ui/badge/index.js'
+  import { Button, buttonVariants } from '$lib/components/ui/button/index.js'
   import { Input } from '$lib/components/ui/input/index.js'
+  import * as Popover from '$lib/components/ui/popover/index.js'
   import * as Select from '$lib/components/ui/select/index.js'
   import type { Area } from '$lib/api'
+  import { IsMobile } from '$lib/hooks/is-mobile.svelte'
   import { priorities, statuses, types } from '$lib/meta'
   import { defaultFilters, router, type Filters } from '$lib/router.svelte'
+  import { cn } from '$lib/utils'
 
   // The board shows every status as a column, so it hides the status filter.
   let { areas, hideStatus = false }: { areas: Area[]; hideStatus?: boolean } = $props()
@@ -62,6 +67,13 @@
     timer = setTimeout(() => router.setFilters({ search: value.trim() }), 200)
   }
 
+  // Phones keep the selects behind a button that counts the filters in use.
+  const mobile = new IsMobile()
+  const shownSelects = $derived(
+    selects.filter((s) => (s.key !== 'area' || areas.length) && (s.key !== 'status' || !hideStatus)),
+  )
+  const activeCount = $derived(shownSelects.filter((s) => filters[s.key] !== defaultFilters[s.key]).length)
+
   const isDefault = $derived(
     (Object.keys(defaultFilters) as (keyof Filters)[]).every(
       (k) => filters[k] === defaultFilters[k] || (k === 'status' && hideStatus),
@@ -69,37 +81,57 @@
   )
 </script>
 
-<div class="flex flex-wrap items-center gap-2">
-  <div class="relative w-full sm:w-64">
-    <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-    <Input
-      type="search"
-      placeholder="Search titles"
-      aria-label="Search titles"
-      class="pl-8"
-      value={search}
-      oninput={(e) => onSearch(e.currentTarget.value)}
-    />
-  </div>
-  {#each selects as select (select.key)}
+{#snippet controls(triggerClass: string)}
+  {#each shownSelects as select (select.key)}
     {@const options = select.options()}
-    {#if (select.key !== 'area' || areas.length) && (select.key !== 'status' || !hideStatus)}
-      <Select.Root type="single" value={valueOf(select.key)} onValueChange={(v) => set(select.key, v)}>
-        <Select.Trigger size="sm" aria-label={select.label} class={valueOf(select.key) !== ANY && select.key !== 'status' ? 'border-primary/40' : ''}>
-          {options.find((o) => o.value === valueOf(select.key))?.label ?? select.label}
-        </Select.Trigger>
-        <Select.Content>
-          {#each options as option (option.value)}
-            <Select.Item value={option.value} label={option.label} />
-          {/each}
-        </Select.Content>
-      </Select.Root>
-    {/if}
+    <Select.Root type="single" value={valueOf(select.key)} onValueChange={(v) => set(select.key, v)}>
+      <Select.Trigger
+        size="sm"
+        aria-label={select.label}
+        class={cn(triggerClass, valueOf(select.key) !== ANY && select.key !== 'status' && 'border-primary/40')}
+      >
+        {options.find((o) => o.value === valueOf(select.key))?.label ?? select.label}
+      </Select.Trigger>
+      <Select.Content>
+        {#each options as option (option.value)}
+          <Select.Item value={option.value} label={option.label} />
+        {/each}
+      </Select.Content>
+    </Select.Root>
   {/each}
   {#if !isDefault}
     <Button variant="ghost" size="sm" onclick={() => router.setFilters({ ...defaultFilters })}>
       <XIcon />
       Reset
     </Button>
+  {/if}
+{/snippet}
+
+<div class="flex flex-wrap items-center gap-2">
+  <div class="relative min-w-0 flex-1 md:w-64 md:flex-none">
+    <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+    <Input
+      type="search"
+      placeholder="Search titles"
+      aria-label="Search titles"
+      data-shortcut-search
+      class="pl-8"
+      value={search}
+      oninput={(e) => onSearch(e.currentTarget.value)}
+    />
+  </div>
+  {#if mobile.current}
+    <Popover.Root>
+      <Popover.Trigger class={buttonVariants({ variant: 'outline' })} aria-label="Filters, {activeCount} active">
+        <FilterIcon />
+        Filters
+        {#if activeCount}<Badge class="px-1.5 tabular-nums">{activeCount}</Badge>{/if}
+      </Popover.Trigger>
+      <Popover.Content align="end" class="w-[min(18rem,calc(100vw-2rem))] gap-2" aria-label="Filters">
+        {@render controls('w-full')}
+      </Popover.Content>
+    </Popover.Root>
+  {:else}
+    {@render controls('')}
   {/if}
 </div>

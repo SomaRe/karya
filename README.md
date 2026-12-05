@@ -94,6 +94,23 @@ Views: Home (`#/`) shows every project with its open/active/flagged counts, then
 
 Editing: the ticket panel edits the title (click it) and the markdown description (with a preview), has pickers for status, priority, type and area, a flag toggle, and a form for adding notes (Ctrl/Cmd+Enter submits). "New ticket" in a project's header creates a ticket, optionally under a parent; the + beside Projects in the sidebar creates a project; areas are created from any area picker. Every ticket edit sends the revision on screen, so a change made elsewhere in the meantime is reported and reloaded instead of overwritten. Unsaved panel text survives closing the panel, not reloading the page; if the field it edits has changed since, replacing it takes an explicit choice.
 
+**Command palette** (⌘K / Ctrl+K, or the search button in the header): jump to a project by key or name, or to a ticket by key or title across all projects (typing an exact key such as `karya-7` puts it first), switch view, pick a theme, or open the shortcut list. Tickets load when it first opens and are cached, then reloaded after a change made in the page (or in the background if the copy is over 30 seconds old). Its entries are data in `web/src/lib/commands.svelte.ts`.
+
+**Keyboard shortcuts** (`?` lists them; the registry is `web/src/lib/shortcuts.svelte.ts`). They are off while typing in a field or while a dialog or menu is open, except ⌘K / Ctrl+K and Esc.
+
+| Keys | Action |
+| --- | --- |
+| `/` | Focus the search filter (opens the palette on Home); Enter, or Esc on an empty box, leaves it |
+| `g h`, `g l`, `g b` | Home, list view, board view |
+| `j`, `k` | Select the next or previous ticket in the list or board (also on Home) |
+| `Enter` | Open the selected ticket |
+| `[`, `]` | Previous or next ticket while the panel is open, in the order of the list behind it |
+| `Esc` | Close, or clear the selection |
+
+**Theme:** light, dark or system (the default, which follows the system live), chosen at the bottom of the sidebar or in the palette and kept in the browser (`localStorage` `karya:theme`).
+
+**Phones:** the sidebar becomes a drawer, filters sit behind a Filters button showing how many are active, the board scrolls sideways one column at a time, and tap targets are at least 40px.
+
 ## MCP Server
 
 `karya serve` can also serve MCP (streamable HTTP) at `/mcp`, so agents on any device share one database:
@@ -109,6 +126,7 @@ claude mcp add --transport http karya http://<server>:8787/mcp \
 ```
 
 - `--listen host:port` may repeat; without it Karya listens on `127.0.0.1:<port>`.
+- Requests are answered only when their `Host` is a listen address (or `localhost`/`127.0.0.1`/`[::1]` for a loopback listener); others get 421, which stops DNS-rebinding pages from reaching the unauthenticated listeners. Behind a tunnel or proxy, add the public name with `--allowed-host karya.example.com` (repeatable; a name without a port matches any port).
 - `--mcp-token-file` enables `/mcp`. It holds one token per line (`#` comments allowed), each at least 32 characters, and must be mode `600`. Every MCP request needs `Authorization: Bearer <token>`; without the flag there is no MCP endpoint.
 - Clients receive a complete usage guide as the MCP server instructions when they connect, so a device needs no other setup.
 - Tools: `list_projects`, `create_project`, `list_areas`, `create_area`, `list_tickets`, `get_ticket` (with notes), `create_ticket`, `update_ticket` (requires `revision`), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.

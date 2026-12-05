@@ -8,10 +8,16 @@
     <title>Karya</title>
     <script>
       // Set the theme before first paint so dark-mode users never see a white flash.
-      if (window.matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark')
+      // Same rule as src/lib/theme.svelte.ts: a stored light or dark wins, else follow the system.
+      var mode = null
+      try {
+        mode = localStorage.getItem('karya:theme')
+      } catch (e) {}
+      if (mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches))
+        document.documentElement.classList.add('dark')
     </script>
-    <script type="module" crossorigin src="/assets/index-BLeLEkig.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CVNtS81d.css">
+    <script type="module" crossorigin src="/assets/index-s2n0XaSf.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BcnT1J_p.css">
   </head>
   <body>
     <div id="app"></div>

@@ -2,8 +2,20 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/inter";
 
-/* Dark mode follows the .dark class, which index.html sets from the system preference. */
+/* Dark mode follows the .dark class, set from the chosen theme (lib/theme.svelte.ts). */
 @custom-variant dark (&:is(.dark *));
+
+/*
+ * State variants used by the shadcn-svelte "vega" components (normally written by
+ * `shadcn-svelte init`). bits-ui marks state with data-state / data-orientation,
+ * and Svelte renders data-active={false} as data-active="false", which a bare
+ * presence check would treat as active.
+ */
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+@custom-variant data-active (&:where([data-active]:not([data-active="false"])));
+@custom-variant data-vertical (&:where([data-orientation="vertical"]));
+@custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 
 :root {
 	--radius: 0.625rem;

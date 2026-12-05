@@ -29,6 +29,7 @@
 
 <a
   href={router.href({ ticket: ticket.key })}
+  data-ticket-key={ticket.key}
   class={cn(
     'bg-card hover:border-foreground/20 focus-visible:ring-ring/50 block rounded-lg border p-3 text-sm shadow-xs transition-colors outline-none focus-visible:ring-3',
     router.route.ticket === ticket.key && 'border-foreground/30 bg-muted/50',
