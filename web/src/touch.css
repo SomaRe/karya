@@ -1,0 +1,31 @@
+/* Phones and touch screens: tap targets of at least 40px. Unlayered, so it wins over utilities. */
+@media (max-width: 767px), (pointer: coarse) {
+  [data-slot='button'],
+  [data-slot='sidebar-trigger'],
+  [data-slot='sheet-close'],
+  [data-slot='dialog-close'],
+  [data-slot='popover-trigger'],
+  [data-slot='toggle-group-item'],
+  [data-slot='select-trigger'] {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+
+  [data-slot='input'],
+  [data-slot='select-item'],
+  [data-slot='command-item'],
+  [data-sidebar='menu-button'],
+  [data-slot='sheet-content'] ul > li > a {
+    min-height: 2.5rem;
+  }
+
+  [data-slot='command-input-wrapper'] [data-slot='input-group'] {
+    height: 2.75rem !important;
+  }
+
+  /* iOS zooms into fields with smaller text. */
+  [data-slot='command-input-wrapper'] input {
+    height: 2.5rem;
+    font-size: 1rem;
+  }
+}

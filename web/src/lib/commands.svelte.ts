@@ -1,0 +1,77 @@
+// The command palette's contents, as data. A new action is one entry in `actions`.
+
+import { router, defaultFilters, projectOf } from './router.svelte'
+import { shortcutUi } from './shortcuts.svelte'
+import { theme, themeModes } from './theme.svelte'
+import type { Project, Ticket } from './api'
+import { statusLabel } from './meta'
+
+export type CommandGroup = 'Actions' | 'Projects' | 'Tickets'
+
+export interface Command {
+  id: string
+  label: string
+  group: CommandGroup
+  /** Extra strings that find the command. For projects and tickets the first is the key. */
+  keywords: string[]
+  run: () => void
+  /** Secondary text; matched only together with other words. */
+  hint?: string
+  /** Keys shown on the right, e.g. "g h". */
+  shortcut?: string
+  /** Leave the command out when this returns false. */
+  when?: () => boolean
+}
+
+export const palette = $state({ open: false })
+
+const inProject = () => router.route.project !== null
+
+export const actions: Command[] = [
+  { id: 'home', label: 'Go to Home', group: 'Actions', keywords: ['dashboard'], shortcut: 'g h', run: () => router.go({ project: null, ticket: null }) },
+  { id: 'view-list', label: 'Switch to list view', group: 'Actions', keywords: ['table'], shortcut: 'g l', when: inProject, run: () => showView('list') },
+  { id: 'view-board', label: 'Switch to board view', group: 'Actions', keywords: ['kanban', 'columns'], shortcut: 'g b', when: inProject, run: () => showView('board') },
+  ...themeModes.map(
+    (mode): Command => ({
+      id: `theme-${mode.value}`,
+      label: `Theme: ${mode.label}`,
+      group: 'Actions',
+      keywords: ['appearance', 'mode', `${mode.value} theme`],
+      run: () => theme.set(mode.value),
+    }),
+  ),
+  { id: 'shortcuts', label: 'Show keyboard shortcuts', group: 'Actions', keywords: ['help', 'keys'], shortcut: '?', run: () => (shortcutUi.help = true) },
+]
+
+function showView(view: 'list' | 'board') {
+  router.setView(view)
+  if (router.route.ticket) router.go({ ticket: null })
+}
+
+/** Opening something in another project drops the area filter, since areas belong to a project. */
+const filtersFor = (project: string) =>
+  router.route.project === project ? router.route.filters : { ...defaultFilters }
+
+export const projectCommands = (projects: Project[]): Command[] =>
+  projects.map((p) => ({
+    id: `project-${p.key}`,
+    label: p.name,
+    group: 'Projects',
+    keywords: [p.key],
+    run: () => router.go({ project: p.key, ticket: null, filters: filtersFor(p.key) }),
+  }))
+
+export const ticketCommands = (tickets: Ticket[], projects: Project[]): Command[] => {
+  const names = new Map(projects.map((p) => [p.id, p.name]))
+  return tickets.map((t) => ({
+    id: `ticket-${t.key}`,
+    label: t.title,
+    group: 'Tickets',
+    keywords: [t.key],
+    hint: `${names.get(t.project_id) ?? ''} ${statusLabel(t.status)}`,
+    run: () => {
+      const project = projectOf(t.key)
+      router.go({ project, ticket: t.key, filters: filtersFor(project) })
+    },
+  }))
+}

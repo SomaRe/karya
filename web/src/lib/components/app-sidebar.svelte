@@ -1,5 +1,6 @@
 <script lang="ts">
   import HouseIcon from '@lucide/svelte/icons/house'
+  import ThemeToggle from '$lib/components/theme-toggle.svelte'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import type { Project } from '$lib/api'
@@ -68,5 +69,6 @@
   </Sidebar.Content>
   <Sidebar.Footer>
     <p class="text-muted-foreground px-2 text-xs">Drag on the board or use the ticket panel to change status. Other edits go through the CLI or MCP.</p>
+    <ThemeToggle />
   </Sidebar.Footer>
 </Sidebar.Root>

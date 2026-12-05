@@ -2,6 +2,9 @@
   import KanbanIcon from '@lucide/svelte/icons/square-kanban'
   import ListIcon from '@lucide/svelte/icons/list'
   import AppSidebar from '$lib/components/app-sidebar.svelte'
+  import CommandPalette from '$lib/components/command-palette.svelte'
+  import PaletteButton from '$lib/components/palette-button.svelte'
+  import ShortcutsHelp from '$lib/components/shortcuts-help.svelte'
   import HomeView from '$lib/components/home-view.svelte'
   import TicketBoard from '$lib/components/ticket-board.svelte'
   import TicketFilters from '$lib/components/ticket-filters.svelte'
@@ -14,6 +17,7 @@
   import { Toaster } from '$lib/components/ui/sonner/index.js'
   import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
+  import { theme } from '$lib/theme.svelte'
 
   let projects = $state<Project[]>([])
   let projectsLoading = $state(true)
@@ -89,12 +93,12 @@
   <AppSidebar {projects} loading={projectsLoading} />
   <Sidebar.Inset class="min-w-0">
     <header class="bg-background/95 sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur">
-      <Sidebar.Trigger class="-ml-1" />
+      <Sidebar.Trigger class="-ml-1 max-md:size-10" />
       <Separator orientation="vertical" class="mr-1 data-[orientation=vertical]:h-4" />
       {#if projectKey}
         <h1 class="truncate font-semibold">{project?.name ?? projectKey}</h1>
         <span class="text-muted-foreground hidden font-mono text-xs sm:inline">{projectKey}</span>
-        <span class="text-muted-foreground ml-auto text-xs whitespace-nowrap tabular-nums">
+        <span class="text-muted-foreground ml-auto text-xs whitespace-nowrap tabular-nums max-sm:invisible max-sm:w-0 max-sm:overflow-hidden">
           {tickets.length} ticket{tickets.length === 1 ? '' : 's'}
         </span>
         <ToggleGroup.Root
@@ -111,6 +115,7 @@
       {:else}
         <h1 class="font-semibold">Home</h1>
       {/if}
+      <PaletteButton class={projectKey ? '' : 'ml-auto'} />
     </header>
 
     <main class="flex min-w-0 flex-col gap-4 p-4 md:p-6">
@@ -139,4 +144,6 @@
 </Sidebar.Provider>
 
 <TicketPanel />
-<Toaster position="bottom-right" />
+<Toaster position="bottom-right" theme={theme.resolved} />
+<CommandPalette {projects} />
+<ShortcutsHelp />

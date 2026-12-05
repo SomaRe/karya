@@ -39,6 +39,7 @@
       {:else}
         {#each tickets as ticket (ticket.key)}
           <Table.Row
+            data-ticket-key={ticket.key}
             class={cn(
               'cursor-pointer',
               router.route.ticket === ticket.key && 'bg-muted',
@@ -87,12 +88,12 @@
               {timeAgo(ticket.updated_at)}
             </Table.Cell>
           </Table.Row>
-        {:else}
-          <Table.Row class="hover:bg-transparent">
-            <Table.Cell colspan={7} class="text-muted-foreground py-12 text-center">No tickets match these filters.</Table.Cell>
-          </Table.Row>
         {/each}
       {/if}
     </Table.Body>
   </Table.Root>
+  <!-- Outside the table: a spanning cell would add empty columns where some are hidden (phones). -->
+  {#if !loading && !tickets.length}
+    <p class="text-muted-foreground px-2 py-12 text-center text-sm">No tickets match these filters.</p>
+  {/if}
 </div>

@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "@fontsource-variable/inter";
 
-/* Dark mode follows the .dark class, which index.html sets from the system preference. */
+/* Dark mode follows the .dark class, set from the chosen theme (lib/theme.svelte.ts). */
 @custom-variant dark (&:is(.dark *));
 
 :root {

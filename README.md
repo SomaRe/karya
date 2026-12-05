@@ -92,6 +92,23 @@ cd web && npm run check   # svelte-check + tsc
 
 Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the ticket panel has a status picker for touch screens; the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
 
+**Command palette** (⌘K / Ctrl+K, or the search button in the header): jump to a project by key or name, or to a ticket by key or title across all projects (typing an exact key such as `karya-7` puts it first), switch view, pick a theme, or open the shortcut list. Tickets load when it first opens and are cached, then reloaded after a change made in the page (or in the background if the copy is over 30 seconds old). Its entries are data in `web/src/lib/commands.svelte.ts`.
+
+**Keyboard shortcuts** (`?` lists them; the registry is `web/src/lib/shortcuts.svelte.ts`). They are off while typing in a field or while a dialog or menu is open, except ⌘K / Ctrl+K and Esc.
+
+| Keys | Action |
+| --- | --- |
+| `/` | Focus the search filter (opens the palette on Home); Enter, or Esc on an empty box, leaves it |
+| `g h`, `g l`, `g b` | Home, list view, board view |
+| `j`, `k` | Select the next or previous ticket in the list or board (also on Home) |
+| `Enter` | Open the selected ticket |
+| `[`, `]` | Previous or next ticket while the panel is open, in the order of the list behind it |
+| `Esc` | Close, or clear the selection |
+
+**Theme:** light, dark or system (the default, which follows the system live), chosen at the bottom of the sidebar or in the palette and kept in the browser (`localStorage` `karya:theme`).
+
+**Phones:** the sidebar becomes a drawer, filters sit behind a Filters button showing how many are active, the board scrolls sideways one column at a time, and tap targets are at least 40px.
+
 ## MCP Server
 
 `karya serve` can also serve MCP (streamable HTTP) at `/mcp`, so agents on any device share one database:
