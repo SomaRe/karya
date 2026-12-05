@@ -22,7 +22,13 @@ type Handler struct {
 
 // NewHandler serves the API and the embedded static UI.
 func NewHandler(staticFS fs.FS, svc *service.Service) *Handler {
-	return &Handler{static: http.FileServer(http.FS(staticFS)), svc: svc}
+	static, err := newStaticHandler(staticFS)
+	if err != nil {
+		// Reading the embedded files can't realistically fail; fall back to the
+		// plain file server (uncompressed, no cache headers) rather than refuse to start.
+		return &Handler{static: http.FileServer(http.FS(staticFS)), svc: svc}
+	}
+	return &Handler{static: static, svc: svc}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
