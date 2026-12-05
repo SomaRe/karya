@@ -1,0 +1,207 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/somare/karya/internal/service"
+	"github.com/somare/karya/internal/sqlite"
+)
+
+const testToken = "test-token-0123456789abcdef0123456789"
+
+type bearerTransport struct{ token string }
+
+func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func testServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "karya.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	server := httptest.NewServer(Handler(service.New(store), "test", []string{testToken}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func connect(t *testing.T, url string) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "test"}, nil)
+	session, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint:   url,
+		HTTPClient: &http.Client{Transport: bearerTransport{testToken}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+// call runs a tool and decodes its JSON text into out. It returns the error
+// text when the tool reported an error.
+func call(t *testing.T, session *mcp.ClientSession, name string, args map[string]any, out any) string {
+	t.Helper()
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	if res.IsError {
+		return text
+	}
+	if out != nil {
+		if err := json.Unmarshal([]byte(text), out); err != nil {
+			t.Fatalf("%s: decode %q: %v", name, text, err)
+		}
+	}
+	return ""
+}
+
+func TestToolsHaveNoDelete(t *testing.T) {
+	session := connect(t, testServer(t).URL)
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+		if strings.Contains(tool.Name, "delete") {
+			t.Errorf("unexpected destructive tool %q", tool.Name)
+		}
+	}
+	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("missing tool %q in %v", want, names)
+		}
+	}
+}
+
+func TestTicketLifecycleAndRevisionConflict(t *testing.T) {
+	session := connect(t, testServer(t).URL)
+
+	if msg := call(t, session, "create_project", map[string]any{"key": "app", "name": "App"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := call(t, session, "create_area", map[string]any{"project": "APP", "name": "Backend"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+	var created struct {
+		Key      string `json:"key"`
+		Revision int64  `json:"revision"`
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Add MCP", "area": "backend", "priority": "high"}, &created); msg != "" {
+		t.Fatal(msg)
+	}
+	if created.Key != "APP-1" || created.Revision != 1 {
+		t.Fatalf("created = %+v", created)
+	}
+
+	// The project defaults to the ticket key's prefix.
+	var updated struct {
+		Status   string `json:"status"`
+		Revision int64  `json:"revision"`
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 1, "status": "in-progress"}, &updated); msg != "" {
+		t.Fatal(msg)
+	}
+	if updated.Status != "in-progress" || updated.Revision != 2 {
+		t.Fatalf("updated = %+v", updated)
+	}
+
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 1, "status": "done"}, nil); !strings.Contains(strings.ToLower(msg), "conflict") {
+		t.Fatalf("stale revision error = %q, want a conflict", msg)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "status": "done"}, nil); !strings.Contains(msg, "revision") {
+		t.Fatalf("missing revision error = %q", msg)
+	}
+
+	if msg := call(t, session, "add_note", map[string]any{"key": "APP-1", "body": "Endpoint works", "actor": "test"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+	var got struct {
+		Ticket struct {
+			Status string `json:"status"`
+		} `json:"ticket"`
+		Notes []struct {
+			Body string `json:"body"`
+		} `json:"notes"`
+	}
+	if msg := call(t, session, "get_ticket", map[string]any{"key": "APP-1"}, &got); msg != "" {
+		t.Fatal(msg)
+	}
+	if got.Ticket.Status != "in-progress" || len(got.Notes) != 1 || got.Notes[0].Body != "Endpoint works" {
+		t.Fatalf("get_ticket = %+v", got)
+	}
+
+	var tickets []struct {
+		Key string `json:"key"`
+	}
+	if msg := call(t, session, "list_tickets", map[string]any{"project": "APP", "status": "in-progress"}, &tickets); msg != "" {
+		t.Fatal(msg)
+	}
+	if len(tickets) != 1 || tickets[0].Key != "APP-1" {
+		t.Fatalf("list_tickets = %+v", tickets)
+	}
+}
+
+func TestRejectsMissingOrWrongToken(t *testing.T) {
+	server := testServer(t)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	for name, header := range map[string]string{"missing": "", "wrong": "Bearer not-the-token-0123456789abcdef0123", "scheme": testToken} {
+		req, _ := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if header != "" {
+			req.Header.Set("Authorization", header)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s token: status %d, want 401", name, res.StatusCode)
+		}
+	}
+}
+
+func TestLoadTokens(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string, mode os.FileMode) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	tokens, err := LoadTokens(write("ok", "# laptop\n"+testToken+"\n\n", 0o600))
+	if err != nil || len(tokens) != 1 || tokens[0] != testToken {
+		t.Fatalf("LoadTokens(ok) = %v, %v", tokens, err)
+	}
+	if _, err := LoadTokens(write("open", testToken, 0o644)); err == nil {
+		t.Error("accepted a token file readable by others")
+	}
+	if _, err := LoadTokens(write("short", "short\n", 0o600)); err == nil {
+		t.Error("accepted a short token")
+	}
+	if _, err := LoadTokens(write("empty", "# nothing\n", 0o600)); err == nil {
+		t.Error("accepted a file with no tokens")
+	}
+}

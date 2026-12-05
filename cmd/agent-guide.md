@@ -10,9 +10,9 @@ An Area is an optional stable grouping inside a project. A Ticket may also have
 one parent Ticket in the same project. Notes are append-only observations and
 decisions attached to a Ticket.
 
-Use the CLI for every mutation. Never read or write
-`~/.config/karya/karya.db` directly. `karya serve`, the Web UI, and every HTTP
-API endpoint are read-only.
+Use the CLI, or the MCP tools when `karya serve` exposes them, for every
+mutation. Never read or write `~/.config/karya/karya.db` directly. The Web UI
+and every HTTP API endpoint are read-only.
 
 ## Required Agent Workflow
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI as its write interface and an embedded local web UI for read-only browsing. There is no authentication or remote service.
+Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI and an MCP endpoint as its write interfaces and an embedded web UI for read-only browsing. One `karya serve` process can act as the shared server for every device.
 
 ## Data Model
 
@@ -70,7 +70,13 @@ karya ticket update KARYA-42 --status in-progress --revision 3
 
 ## Web UI and API
 
-`karya serve [--port 8787]` serves the embedded UI locally. Both the human UI and HTTP API are strictly read-only. They may expose project, Area, Ticket, parent, cancellation, and Note data for browsing, but may not create, update, or delete records.
+`karya serve [--port 8787]` serves the embedded UI locally. Both the human UI and HTTP API are strictly read-only. They may expose project, Area, Ticket, parent, cancellation, and Note data for browsing, but may not create, update, or delete records. `--listen host:port` (repeatable) replaces the default `127.0.0.1:<port>` binding.
+
+## MCP Endpoint
+
+With `--mcp-token-file`, `karya serve` also serves MCP over streamable HTTP at `/mcp` in stateless mode. Every request must carry `Authorization: Bearer <token>` matching a line of the token file (mode `600`, tokens of at least 32 characters, compared in constant time). Because every request is token-checked, the SDK's localhost DNS-rebinding guard is disabled so a local reverse proxy such as cloudflared can forward requests.
+
+Tools wrap the service layer one to one, so they share its validation, revision checks, and cancellation rules: `list_projects`, `create_project`, `list_areas`, `create_area`, `list_tickets`, `get_ticket` (ticket plus notes), `create_ticket`, `update_ticket` (revision required), `add_note`, and `list_notes`. Ticket tools default the project to the ticket key's prefix. No tool deletes anything; deletion remains an explicit CLI action.
 
 ## Agent Safety
 

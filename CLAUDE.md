@@ -2,7 +2,7 @@
 
 ## Product Contract
 
-Karya is a local project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, and an embedded read-only local web UI and HTTP API. There is no authentication, remote service, migration from, or backward compatibility with the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
+Karya is a project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, an embedded read-only web UI and HTTP API, and an optional bearer-token MCP endpoint (`karya serve --mcp-token-file`) through which agents on other devices share one server. There is no migration from, or backward compatibility with, the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
 
 ## Build and Test
 
@@ -37,6 +37,7 @@ Run `karya use <PROJECT_KEY>` to associate a project root. Area and Ticket opera
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
 - The UI and HTTP API are human-browsing surfaces only and must remain read-only.
+- MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
 
 ## Target Layout
 
@@ -50,6 +51,7 @@ karya/
 ├── cmd/web/                   # embedded read-only UI assets
 └── internal/
     ├── api/                   # read-only web API handlers
+    ├── mcpserver/             # MCP tools and bearer-token auth for /mcp
     ├── domain/                # validated entities and enums
     ├── service/               # key-based application operations
     └── sqlite/                # database access and schema migrations

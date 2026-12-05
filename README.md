@@ -1,6 +1,6 @@
 # Karya
 
-Karya is a local project tracker for one person and their AI agents. It uses a SQLite-backed CLI and an embedded, read-only local web UI. There is no authentication or remote service. Project-scoped CLI commands can resolve a persisted working-directory context.
+Karya is a project tracker for one person and their AI agents. It uses a SQLite-backed CLI, an embedded read-only web UI, and an optional token-protected MCP endpoint so agents on other devices can share one tracker. Project-scoped CLI commands can resolve a persisted working-directory context.
 
 ## Architecture
 
@@ -9,7 +9,7 @@ Karya is a local project tracker for one person and their AI agents. It uses a S
 - Project keys: uppercase alphanumeric, for example `KARYA` or `APP2`
 - Ticket keys: `<PROJECT_KEY>-<number>`, for example `KARYA-42`
 - No migration or backward compatibility: the SQLite implementation does not read, import, or preserve the former filesystem layout.
-- The CLI is the only supported write interface. The local web UI and its HTTP API are read-only.
+- Writes go through the CLI or the MCP endpoint. The web UI and its HTTP API are read-only.
 
 Ticket enums:
 
@@ -76,7 +76,26 @@ karya ticket list --project OTHER --json
 
 ## Web UI
 
-`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing only and remain read-only. Create, update, and delete data through the CLI, never through the UI or API.
+`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing only and remain read-only. Create, update, and delete data through the CLI or MCP, never through the UI or API.
+
+## MCP Server
+
+`karya serve` can also serve MCP (streamable HTTP) at `/mcp`, so agents on any device share one database:
+
+```bash
+openssl rand -hex 32 > ~/.config/karya/mcp-tokens && chmod 600 ~/.config/karya/mcp-tokens
+karya serve --listen 127.0.0.1:8787 --listen 100.x.y.z:8787 \
+  --mcp-token-file ~/.config/karya/mcp-tokens
+
+# on each device
+claude mcp add --transport http karya http://<server>:8787/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+- `--listen host:port` may repeat; without it Karya listens on `127.0.0.1:<port>`.
+- `--mcp-token-file` enables `/mcp`. It holds one token per line (`#` comments allowed), each at least 32 characters, and must be mode `600`. Every MCP request needs `Authorization: Bearer <token>`; without the flag there is no MCP endpoint.
+- Tools: `list_projects`, `create_project`, `list_areas`, `create_area`, `list_tickets`, `get_ticket` (with notes), `create_ticket`, `update_ticket` (requires `revision`), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
+- The web UI is unauthenticated. Expose it beyond localhost or a private network only behind an access proxy such as Cloudflare Access.
 
 The API includes `GET|HEAD /api/v1/projects`, project and Area detail routes, `GET|HEAD /api/v1/tickets`, `GET|HEAD /api/v1/tickets/{key}`, and `GET|HEAD /api/v1/tickets/{key}/notes`. Ticket routes require an explicit `project` query parameter.
 
