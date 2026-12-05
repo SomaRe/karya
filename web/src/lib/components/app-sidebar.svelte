@@ -67,6 +67,6 @@
     </Sidebar.Group>
   </Sidebar.Content>
   <Sidebar.Footer>
-    <p class="text-muted-foreground px-2 text-xs">Read-only. Changes go through the CLI or MCP.</p>
+    <p class="text-muted-foreground px-2 text-xs">Drag on the board or use the ticket panel to change status. Other edits go through the CLI or MCP.</p>
   </Sidebar.Footer>
 </Sidebar.Root>

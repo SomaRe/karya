@@ -3,6 +3,7 @@
   import TicketCard from '$lib/components/ticket-card.svelte'
   import { api, isAbort, type Project, type Ticket } from '$lib/api'
   import { statusDot } from '$lib/meta'
+  import { changes } from '$lib/mutations.svelte'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
@@ -17,8 +18,9 @@
   // The API lists one project at a time; there are few enough projects to ask each in parallel.
   $effect(() => {
     if (!projects.length) return
+    void changes.version // reload after a status change made from the panel
     const controller = new AbortController()
-    loading = true
+    loading = !tickets.length
     Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal)))
       .then((lists) => {
         tickets = lists.flat()

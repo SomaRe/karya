@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI and an MCP endpoint as its write interfaces and an embedded web UI for read-only browsing. One `karya serve` process can act as the shared server for every device.
+Karya is a local project tracker for a single human and AI agents. It is a Go single binary with a CLI and an MCP endpoint as its write interfaces and an embedded web UI for browsing, which can also change a ticket's status. One `karya serve` process can act as the shared server for every device.
 
 ## Data Model
 
@@ -70,7 +70,7 @@ karya ticket update KARYA-42 --status in-progress --revision 3
 
 ## Web UI and API
 
-`karya serve [--port 8787]` serves the embedded UI locally. Both the human UI and HTTP API are strictly read-only. They may expose project, Area, Ticket, parent, cancellation, and Note data for browsing, but may not create, update, or delete records. `--listen host:port` (repeatable) replaces the default `127.0.0.1:<port>` binding.
+`karya serve [--port 8787]` serves the embedded UI locally. The human UI and HTTP API expose project, Area, Ticket, parent, cancellation, and Note data for browsing. Their single write is `PATCH /api/v1/tickets/{key}`: a revision-checked status change (with a reason when cancelling) through the same service method as the CLI and MCP, used by board drag and the ticket panel. It accepts only same-origin JSON requests, because the Tailscale listener has no authentication and the public hostname's Cloudflare Access cookie is ambient. They may not create or delete records, or change other fields. `--listen host:port` (repeatable) replaces the default `127.0.0.1:<port>` binding.
 
 ## MCP Endpoint
 

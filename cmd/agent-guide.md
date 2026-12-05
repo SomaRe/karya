@@ -12,7 +12,8 @@ decisions attached to a Ticket.
 
 Use the CLI, or the MCP tools when `karya serve` exposes them, for every
 mutation. Never read or write `~/.config/karya/karya.db` directly. The Web UI
-and every HTTP API endpoint are read-only.
+and HTTP API are for the user (they can change a ticket's status there); agents
+never write through them.
 
 ## Required Agent Workflow
 

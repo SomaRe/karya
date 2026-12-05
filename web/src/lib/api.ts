@@ -92,6 +92,20 @@ export const api = {
     get<Ticket>(`/api/v1/tickets/${enc(key)}?project=${enc(project)}`, signal),
   notes: (project: string, key: string, signal?: AbortSignal) =>
     get<Note[]>(`/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, signal),
+
+  /** The one write route: a revision-checked status change. A stale revision fails with status 409. */
+  async setStatus(project: string, key: string, revision: number, status: Status, reason?: string) {
+    const response = await fetch(`/api/v1/tickets/${enc(key)}?project=${enc(project)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(reason ? { revision, status, reason } : { revision, status }),
+    })
+    const body = await response.json().catch(() => null)
+    if (!response.ok) {
+      throw new ApiError(body?.error?.message ?? `Request failed (${response.status})`, response.status)
+    }
+    return body as Ticket
+  },
 }
 
 export const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'

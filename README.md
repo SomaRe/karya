@@ -1,6 +1,6 @@
 # Karya
 
-Karya is a project tracker for one person and their AI agents. It uses a SQLite-backed CLI, an embedded read-only web UI, and an optional token-protected MCP endpoint so agents on other devices can share one tracker. Project-scoped CLI commands can resolve a persisted working-directory context.
+Karya is a project tracker for one person and their AI agents. It uses a SQLite-backed CLI, an embedded web UI (browsing, plus status changes), and an optional token-protected MCP endpoint so agents on other devices can share one tracker. Project-scoped CLI commands can resolve a persisted working-directory context.
 
 ## Architecture
 
@@ -9,7 +9,7 @@ Karya is a project tracker for one person and their AI agents. It uses a SQLite-
 - Project keys: uppercase alphanumeric, for example `KARYA` or `APP2`
 - Ticket keys: `<PROJECT_KEY>-<number>`, for example `KARYA-42`
 - No migration or backward compatibility: the SQLite implementation does not read, import, or preserve the former filesystem layout.
-- Writes go through the CLI or the MCP endpoint. The web UI and its HTTP API are read-only.
+- Writes go through the CLI or the MCP endpoint. The web UI can only change a ticket's status (board drag or the ticket panel), through one revision-checked HTTP route; everything else in the UI and HTTP API is read-only.
 
 Ticket enums:
 
@@ -76,7 +76,7 @@ karya ticket list --project OTHER --json
 
 ## Web UI
 
-`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing only and remain read-only. Create, update, and delete data through the CLI or MCP, never through the UI or API.
+`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for human browsing, with one exception: `PATCH /api/v1/tickets/{KEY}?project=P` with JSON `{"revision": n, "status": "...", "reason": "..."}` changes a ticket's status. It needs the revision from a read (409 if the ticket changed since), takes only `status` and `reason` (cancelling needs a reason), and rejects cross-site requests: the body must be `application/json`, and `Sec-Fetch-Site` must be `same-origin` (or `Origin` must match the host), because the Tailscale address has no login and the public one relies on a Cloudflare Access cookie. Create, edit other fields, add notes and delete through the CLI or MCP.
 
 The UI is a Svelte 5 + Vite + TypeScript app in `web/`, styled with Tailwind v4 and shadcn-svelte (components copied into `web/src/lib/components/ui/`). It builds into `cmd/web/`, which the Go binary embeds, so the server needs no Node at runtime. The built files are committed, so `go build` alone produces a working binary.
 
@@ -90,7 +90,7 @@ cd web && npm run dev
 cd web && npm run check   # svelte-check + tsc
 ```
 
-Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a read-only board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed); the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the ticket panel has a status picker for touch screens; the last view chosen is remembered. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&area=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
 
 ## MCP Server
 

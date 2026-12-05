@@ -11,6 +11,8 @@
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
   import { api, isAbort, type Area, type Project, type Ticket, type TicketQuery } from '$lib/api'
+  import { Toaster } from '$lib/components/ui/sonner/index.js'
+  import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
 
   let projects = $state<Project[]>([])
@@ -46,6 +48,7 @@
 
   $effect(() => {
     if (!projectKey) return
+    void changes.version // reload after every status change
     const query: TicketQuery = { project: projectKey }
     const { status, area, type, priority, flagged, search } = filters
     // The board shows every status as its own column, so it ignores the status filter.
@@ -136,3 +139,4 @@
 </Sidebar.Provider>
 
 <TicketPanel />
+<Toaster position="bottom-right" />

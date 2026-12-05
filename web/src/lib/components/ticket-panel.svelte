@@ -8,6 +8,11 @@
   import { api, isAbort, type Area, type Note, type Ticket } from '$lib/api'
   import { renderMarkdown } from '$lib/markdown'
   import { formatDate, priorityLabel, priorityText, timeAgo, typeLabel } from '$lib/meta'
+  import CancelDialog from '$lib/components/cancel-dialog.svelte'
+  import * as Select from '$lib/components/ui/select/index.js'
+  import { changeStatus, changes } from '$lib/mutations.svelte'
+  import { statuses } from '$lib/meta'
+  import type { Status } from '$lib/api'
   import { projectOf, router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
@@ -25,6 +30,7 @@
 
   $effect(() => {
     if (!key) return
+    void changes.version // reload after a status change, here or on the board
     const controller = new AbortController()
     const current = key
     loading = true
@@ -56,6 +62,25 @@
   const shown = $derived(ticket && ticket.key === key ? ticket : null)
   const areaName = $derived(shown?.area_id ? areas.find((a) => a.id === shown.area_id)?.name : undefined)
   const description = $derived(shown?.description ? renderMarkdown(shown.description) : '')
+
+  let cancelling = $state<Ticket | null>(null)
+  let saving = $state(false)
+
+  function pickStatus(value: string) {
+    if (!shown || value === shown.status) return
+    if (value === 'cancelled') {
+      cancelling = shown
+      return
+    }
+    save(shown, value as Status)
+  }
+
+  function save(target: Ticket, status: Status, reason?: string) {
+    saving = true
+    changeStatus(target, status, reason)
+      .catch(() => {})
+      .finally(() => (saving = false))
+  }
 
   function close(open: boolean) {
     if (!open) router.go({ ticket: null })
@@ -99,7 +124,18 @@
         <Sheet.Title class="text-xl leading-snug">{shown.title}</Sheet.Title>
         <Sheet.Description class="sr-only">Ticket details for {shown.key}</Sheet.Description>
         <div class="flex flex-wrap items-center gap-2 pt-1">
-          <Badge variant="outline"><StatusBadge status={shown.status} class="text-xs" /></Badge>
+          <Select.Root type="single" value={shown.status} onValueChange={pickStatus} disabled={saving}>
+            <Select.Trigger size="sm" class="h-7 rounded-full px-2.5 text-xs" aria-label="Status">
+              <StatusBadge status={shown.status} class="text-xs" />
+            </Select.Trigger>
+            <Select.Content>
+              {#each statuses as option (option.value)}
+                <Select.Item value={option.value} label={option.label}>
+                  <StatusBadge status={option.value} />
+                </Select.Item>
+              {/each}
+            </Select.Content>
+          </Select.Root>
           <Badge variant="outline" class={priorityText[shown.priority]}>{priorityLabel(shown.priority)} priority</Badge>
           <Badge variant="outline">{typeLabel(shown.type)}</Badge>
           {#if areaName}<Badge variant="secondary">{areaName}</Badge>{/if}
@@ -187,3 +223,5 @@
     {/if}
   </Sheet.Content>
 </Sheet.Root>
+
+<CancelDialog bind:ticket={cancelling} onconfirm={(t, reason) => save(t, 'cancelled', reason)} />

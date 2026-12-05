@@ -1,4 +1,5 @@
-// Package api provides Karya's versioned, read-only HTTP API.
+// Package api provides Karya's versioned HTTP API. It is read-only except for
+// PATCH /api/v1/tickets/{key}, which changes a ticket's status (see write.go).
 package api
 
 import (
@@ -26,9 +27,17 @@ func NewHandler(staticFS fs.FS, svc *service.Service) *Handler {
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/v1" || strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if r.Method == http.MethodPatch && isTicketPath(r.URL.Path) {
+			h.patchTicket(w, r)
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			writeError(w, http.StatusMethodNotAllowed, "invalid_request", "only GET and HEAD are permitted")
+			allow := "GET, HEAD"
+			if isTicketPath(r.URL.Path) {
+				allow = "GET, HEAD, PATCH"
+			}
+			w.Header().Set("Allow", allow)
+			writeError(w, http.StatusMethodNotAllowed, "invalid_request", "method not permitted")
 			return
 		}
 		h.serveAPI(w, r)

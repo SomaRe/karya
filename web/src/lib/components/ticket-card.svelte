@@ -5,19 +5,24 @@
   import { formatDate, priorityLabel, priorityText, timeAgo, typeLabel } from '$lib/meta'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
+  import type { HTMLAnchorAttributes } from 'svelte/elements'
 
   let {
     ticket,
     areaName,
     projectName,
     showStatus = false,
+    dragging = false,
+    ...rest
   }: {
     ticket: Ticket
     areaName?: string
     /** Set on cross-project views, where the project isn't obvious from the page. */
     projectName?: string
     showStatus?: boolean
-  } = $props()
+    /** True while this card is being dragged on the board. */
+    dragging?: boolean
+  } & Omit<HTMLAnchorAttributes, 'href' | 'class'> = $props()
 
   const finished = $derived(ticket.status === 'done' || ticket.status === 'cancelled')
 </script>
@@ -28,7 +33,10 @@
     'bg-card hover:border-foreground/20 focus-visible:ring-ring/50 block rounded-lg border p-3 text-sm shadow-xs transition-colors outline-none focus-visible:ring-3',
     router.route.ticket === ticket.key && 'border-foreground/30 bg-muted/50',
     finished && 'text-muted-foreground',
+    rest.draggable && 'cursor-grab active:cursor-grabbing',
+    dragging && 'opacity-40',
   )}
+  {...rest}
 >
   <div class="text-muted-foreground mb-1 flex items-center gap-2 text-xs">
     <span class="font-mono">{ticket.key}</span>
