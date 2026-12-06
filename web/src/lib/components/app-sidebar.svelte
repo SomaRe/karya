@@ -89,8 +89,9 @@
                               data-sidebar-epic={epic.slug}
                               onclick={() => sidebar.setOpenMobile(false)}
                             >
-                              <span class="truncate">{epic.name}</span>
-                              <span class="text-muted-foreground ml-auto text-[0.6875rem] tabular-nums">{counts.done}/{counts.of}</span>
+                              <!-- The name gives way; the count never shrinks, so it is always readable. -->
+                              <span class="min-w-0 flex-1 truncate" title={epic.name}>{epic.name}</span>
+                              <span class="text-muted-foreground shrink-0 text-[0.6875rem] tabular-nums">{counts.done}/{counts.of}</span>
                             </a>
                           {/snippet}
                         </Sidebar.MenuSubButton>
