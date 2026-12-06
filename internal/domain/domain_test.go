@@ -104,52 +104,53 @@ func TestSlugify(t *testing.T) {
 	}
 }
 
-func TestAreaNormalizeAndValidate(t *testing.T) {
-	area := Area{ProjectID: 1, Name: "  User   Auth  "}
-	if err := area.Normalize(); err != nil {
+func TestEpicNormalizeAndValidate(t *testing.T) {
+	epic := Epic{ProjectID: 1, Name: "  User   Auth  "}
+	if err := epic.Normalize(); err != nil {
 		t.Fatalf("Normalize() error = %v", err)
 	}
-	if area.Name != "User Auth" || area.Slug != "user-auth" {
-		t.Errorf("area = %+v, want normalized name and slug", area)
+	if epic.Name != "User Auth" || epic.Slug != "user-auth" || epic.Status != EpicStatusOpen {
+		t.Errorf("epic = %+v, want normalized name and slug", epic)
 	}
-	if err := area.Validate(); err != nil {
+	if err := epic.Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
 }
 
-func TestAreaNormalizationAndValidationFailures(t *testing.T) {
-	area := Area{ProjectID: 1, Name: "Area", Slug: "Custom / Area"}
-	if err := area.Normalize(); err != nil {
+func TestEpicNormalizationAndValidationFailures(t *testing.T) {
+	epic := Epic{ProjectID: 1, Name: "Area", Slug: "Custom / Area"}
+	if err := epic.Normalize(); err != nil {
 		t.Fatalf("Normalize() error = %v", err)
 	}
-	if area.Slug != "custom-area" {
-		t.Errorf("Slug = %q, want custom-area", area.Slug)
+	if epic.Slug != "custom-area" {
+		t.Errorf("Slug = %q, want custom-area", epic.Slug)
 	}
 
-	if err := (&Area{Name: "\u3053\u3093\u306b\u3061\u306f"}).Normalize(); err == nil {
+	if err := (&Epic{Name: "\u3053\u3093\u306b\u3061\u306f"}).Normalize(); err == nil {
 		t.Error("Normalize() succeeded for a blank resulting slug")
 	}
 
-	invalid := []Area{
-		{ID: -1, ProjectID: 1, Name: "Area", Slug: "area"},
-		{ProjectID: 0, Name: "Area", Slug: "area"},
-		{ProjectID: 1, Name: "", Slug: "area"},
-		{ProjectID: 1, Name: "Area", Slug: "Area"},
-		{ProjectID: 1, Name: "Area", Slug: ""},
+	invalid := []Epic{
+		{ID: -1, ProjectID: 1, Name: "Area", Slug: "area", Status: EpicStatusOpen},
+		{ProjectID: 0, Name: "Area", Slug: "area", Status: EpicStatusOpen},
+		{ProjectID: 1, Name: "", Slug: "area", Status: EpicStatusOpen},
+		{ProjectID: 1, Name: "Area", Slug: "Area", Status: EpicStatusOpen},
+		{ProjectID: 1, Name: "Area", Slug: "", Status: EpicStatusOpen},
+		{ProjectID: 1, Name: "Area", Slug: "area", Status: "closed"},
 	}
-	for _, area := range invalid {
-		if err := area.Validate(); err == nil {
-			t.Errorf("Validate(%+v) succeeded", area)
+	for _, epic := range invalid {
+		if err := epic.Validate(); err == nil {
+			t.Errorf("Validate(%+v) succeeded", epic)
 		}
 	}
 }
 
 func TestTicketNormalizeAndValidate(t *testing.T) {
-	areaID := int64(2)
+	epicID := int64(2)
 	now := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	ticket := Ticket{
 		ProjectID: 1,
-		AreaID:    &areaID,
+		EpicID:    epicID,
 		Number:    42,
 		Key:       " app-42 ",
 		Title:     "  Add\tSQLite  ",
@@ -194,7 +195,7 @@ func TestTicketValidationFailures(t *testing.T) {
 	}{
 		{"negative ID", func(t *Ticket) { t.ID = -1 }},
 		{"missing project", func(t *Ticket) { t.ProjectID = 0 }},
-		{"invalid area", func(t *Ticket) { id := int64(0); t.AreaID = &id }},
+		{"invalid epic", func(t *Ticket) { t.EpicID = 0 }},
 		{"missing number", func(t *Ticket) { t.Number = 0 }},
 		{"missing key", func(t *Ticket) { t.Key = "" }},
 		{"malformed key", func(t *Ticket) { t.Key = "APP-001" }},
@@ -223,7 +224,7 @@ func TestTicketValidationFailures(t *testing.T) {
 func TestCancelledTicketAndNoteValidation(t *testing.T) {
 	now := time.Now().UTC()
 	reason := " No longer needed "
-	ticket := Ticket{ProjectID: 1, Number: 1, Key: "APP-1", Title: "Retire work", Type: TicketTypeTask, Status: StatusCancelled, CancellationReason: &reason, Priority: PriorityLow, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	ticket := Ticket{ProjectID: 1, EpicID: 1, Number: 1, Key: "APP-1", Title: "Retire work", Type: TicketTypeTask, Status: StatusCancelled, CancellationReason: &reason, Priority: PriorityLow, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	ticket.Normalize()
 	if ticket.CancellationReason == nil || *ticket.CancellationReason != "No longer needed" {
 		t.Fatalf("normalized cancellation reason = %v", ticket.CancellationReason)
@@ -255,5 +256,14 @@ func TestCancelledTicketAndNoteValidation(t *testing.T) {
 	note.Body = "  "
 	if err := note.Validate(); err == nil {
 		t.Fatal("blank note was valid")
+	}
+}
+
+func TestEpicMiscAndProgress(t *testing.T) {
+	if !(Epic{Slug: MiscEpicSlug}).IsMisc() || (Epic{Slug: "other"}).IsMisc() {
+		t.Error("IsMisc mismatch")
+	}
+	if !EpicStatusOpen.Valid() || !EpicStatusDone.Valid() || EpicStatus("x").Valid() {
+		t.Error("EpicStatus.Valid mismatch")
 	}
 }

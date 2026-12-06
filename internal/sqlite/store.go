@@ -22,7 +22,29 @@ var (
 	ErrAlreadyExists = errors.New("already exists")
 )
 
-const schemaVersion = 3
+// RuleError reports a violated epic rule. It matches its Kind sentinel and
+// ErrConflict, so callers can handle it specifically or as any conflict.
+type RuleError struct {
+	Kind    error
+	Message string
+}
+
+func (e *RuleError) Error() string { return e.Message }
+
+func (e *RuleError) Is(target error) bool { return target == e.Kind || target == ErrConflict }
+
+var (
+	// ErrEpicDone: a ticket was created in, or moved or reopened into, a done epic.
+	ErrEpicDone = errors.New("epic is done")
+	// ErrEpicReserved: the built-in misc epic was created, deleted, renamed or marked done.
+	ErrEpicReserved = errors.New("epic is reserved")
+	// ErrEpicOpenTickets: an epic with backlog, in-progress or review tickets was marked done.
+	ErrEpicOpenTickets = errors.New("epic has open tickets")
+	// ErrEpicHasTickets: an epic that still has tickets was deleted.
+	ErrEpicHasTickets = errors.New("epic has tickets")
+)
+
+const schemaVersion = 4
 
 // Store is a SQLite-backed Karya data store.
 type Store struct {
@@ -132,6 +154,20 @@ func (s *Store) configureAndMigrate(ctx context.Context) error {
 		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
 			return fmt.Errorf("set schema version: %w", err)
 		}
+		version = 3
+	}
+	if version == 3 {
+		for _, statement := range schemaV4 {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema version 4: %w", err)
+			}
+		}
+		if err := checkMigration(ctx, conn); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
@@ -201,13 +237,68 @@ var schemaV3 = []string{
 	`CREATE INDEX project_contexts_project_id_idx ON project_contexts(project_id)`,
 }
 
+// schemaV4 turns areas into epics. Areas are renamed in place (rows, ids and
+// foreign keys survive), every project gets its misc epic, area-less tickets
+// move into it, and triggers make the database itself refuse a NULL epic_id.
+// Triggers are used instead of rebuilding tickets because dropping the table
+// would cascade-delete ticket_notes while foreign keys are on, and foreign
+// keys cannot be switched off inside the migration transaction.
+var schemaV4 = []string{
+	`ALTER TABLE areas RENAME TO epics`,
+	`ALTER TABLE epics ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE epics ADD COLUMN status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'done'))`,
+	`ALTER TABLE tickets RENAME COLUMN area_id TO epic_id`,
+	`INSERT INTO epics (project_id, name, slug, description, status, created_at, updated_at)
+		SELECT p.id, 'Misc', 'misc', '', 'open', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+		FROM projects p
+		WHERE NOT EXISTS (SELECT 1 FROM epics e WHERE e.project_id = p.id AND e.slug = 'misc')`,
+	`UPDATE tickets SET epic_id = (SELECT e.id FROM epics e WHERE e.project_id = tickets.project_id AND e.slug = 'misc') WHERE epic_id IS NULL`,
+	`CREATE INDEX tickets_epic_id_idx ON tickets(epic_id)`,
+	`CREATE TRIGGER tickets_epic_required_insert BEFORE INSERT ON tickets WHEN NEW.epic_id IS NULL
+		BEGIN SELECT RAISE(ABORT, 'ticket epic_id must not be null'); END`,
+	`CREATE TRIGGER tickets_epic_required_update BEFORE UPDATE OF epic_id ON tickets WHEN NEW.epic_id IS NULL
+		BEGIN SELECT RAISE(ABORT, 'ticket epic_id must not be null'); END`,
+}
+
+// checkMigration verifies the migrated data inside the migration transaction,
+// so a bad migration rolls back instead of being committed.
+func checkMigration(ctx context.Context, conn *sql.Conn) error {
+	var orphans int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM tickets WHERE epic_id IS NULL`).Scan(&orphans); err != nil {
+		return fmt.Errorf("verify schema version 4: %w", err)
+	}
+	if orphans != 0 {
+		return fmt.Errorf("verify schema version 4: %d tickets have no epic", orphans)
+	}
+	rows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("verify schema version 4: %w", err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("verify schema version 4: foreign key check failed")
+	}
+	return rows.Err()
+}
+
 func (s *Store) CreateProject(ctx context.Context, project domain.Project) (domain.Project, error) {
 	project.Normalize()
 	if err := project.Validate(); err != nil {
 		return domain.Project{}, err
 	}
 	now := timestamp(time.Now())
-	result, err := s.db.ExecContext(ctx, `INSERT INTO projects (key, name, created_at, updated_at) VALUES (?, ?, ?, ?)`, project.Key, project.Name, now, now)
+	conn, err := beginImmediate(ctx, s.db)
+	if err != nil {
+		return domain.Project{}, fmt.Errorf("begin project creation: %w", err)
+	}
+	defer conn.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+	result, err := conn.ExecContext(ctx, `INSERT INTO projects (key, name, created_at, updated_at) VALUES (?, ?, ?, ?)`, project.Key, project.Name, now, now)
 	if err != nil {
 		return domain.Project{}, classifyError(err)
 	}
@@ -215,6 +306,13 @@ func (s *Store) CreateProject(ctx context.Context, project domain.Project) (doma
 	if err != nil {
 		return domain.Project{}, fmt.Errorf("read project ID: %w", err)
 	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO epics (project_id, name, slug, description, status, created_at, updated_at) VALUES (?, ?, ?, '', 'open', ?, ?)`, project.ID, domain.MiscEpicName, domain.MiscEpicSlug, now, now); err != nil {
+		return domain.Project{}, classifyError(err)
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return domain.Project{}, fmt.Errorf("commit project creation: %w", err)
+	}
+	committed = true
 	return project, nil
 }
 
@@ -247,12 +345,37 @@ func (s *Store) GetProject(ctx context.Context, key string) (domain.Project, err
 	return project, nil
 }
 
+// DeleteProject removes a project. The built-in misc epic goes with it, but a
+// project that still has tickets or other epics is refused (ErrConflict).
 func (s *Store) DeleteProject(ctx context.Context, key string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, domain.NormalizeProjectKey(key))
+	conn, err := beginImmediate(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("begin project deletion: %w", err)
+	}
+	defer conn.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	key = domain.NormalizeProjectKey(key)
+	if _, err := conn.ExecContext(ctx, `DELETE FROM epics WHERE slug = ? AND project_id = (SELECT id FROM projects WHERE key = ?)`, domain.MiscEpicSlug, key); err != nil {
+		return classifyError(err)
+	}
+	result, err := conn.ExecContext(ctx, `DELETE FROM projects WHERE key = ?`, key)
 	if err != nil {
 		return classifyError(err)
 	}
-	return requireAffected(result, "project")
+	if err := requireAffected(result, "project"); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit project deletion: %w", err)
+	}
+	committed = true
+	return nil
 }
 
 func (s *Store) SetProjectContext(ctx context.Context, projectContext domain.ProjectContext) error {
@@ -281,63 +404,196 @@ func (s *Store) GetProjectContext(ctx context.Context, path string) (domain.Proj
 	return projectContext, nil
 }
 
-func (s *Store) CreateArea(ctx context.Context, area domain.Area) (domain.Area, error) {
-	if err := area.Normalize(); err != nil {
-		return domain.Area{}, err
+const epicSelect = `SELECT e.id, e.project_id, e.name, e.slug, e.description, e.status, e.created_at, e.updated_at,
+	COUNT(t.id),
+	COALESCE(SUM(t.status = 'done'), 0),
+	COALESCE(SUM(t.status = 'cancelled'), 0),
+	COALESCE(SUM(t.status IN ('backlog', 'in-progress', 'review')), 0)
+	FROM epics e LEFT JOIN tickets t ON t.epic_id = e.id`
+
+const epicGroup = ` GROUP BY e.id`
+
+// CreateEpic adds an epic to a project. The misc slug is reserved: every
+// project already has that epic from creation.
+func (s *Store) CreateEpic(ctx context.Context, epic domain.Epic) (domain.Epic, error) {
+	if err := epic.Normalize(); err != nil {
+		return domain.Epic{}, err
 	}
-	if err := area.Validate(); err != nil {
-		return domain.Area{}, err
+	epic.Status = domain.EpicStatusOpen
+	if err := epic.Validate(); err != nil {
+		return domain.Epic{}, err
+	}
+	if epic.Slug == domain.MiscEpicSlug {
+		return domain.Epic{}, &RuleError{Kind: ErrEpicReserved, Message: "epic slug misc is reserved: every project already has a built-in Misc epic"}
 	}
 	now := timestamp(time.Now())
-	result, err := s.db.ExecContext(ctx, `INSERT INTO areas (project_id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`, area.ProjectID, area.Name, area.Slug, now, now)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO epics (project_id, name, slug, description, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?)`, epic.ProjectID, epic.Name, epic.Slug, epic.Description, now, now)
 	if err != nil {
-		return domain.Area{}, classifyError(err)
+		return domain.Epic{}, classifyError(err)
 	}
-	area.ID, err = result.LastInsertId()
+	id, err := result.LastInsertId()
 	if err != nil {
-		return domain.Area{}, fmt.Errorf("read area ID: %w", err)
+		return domain.Epic{}, fmt.Errorf("read epic ID: %w", err)
 	}
-	return area, nil
+	return scanEpic(s.db.QueryRowContext(ctx, epicSelect+` WHERE e.id = ?`+epicGroup, id))
 }
 
-func (s *Store) ListAreas(ctx context.Context, projectID int64) ([]domain.Area, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, project_id, name, slug FROM areas WHERE project_id = ? ORDER BY slug ASC`, projectID)
+func (s *Store) ListEpics(ctx context.Context, projectID int64) ([]domain.Epic, error) {
+	rows, err := s.db.QueryContext(ctx, epicSelect+` WHERE e.project_id = ?`+epicGroup+` ORDER BY e.slug ASC`, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list areas: %w", err)
+		return nil, fmt.Errorf("list epics: %w", err)
 	}
 	defer rows.Close()
 
-	areas := make([]domain.Area, 0)
+	epics := make([]domain.Epic, 0)
 	for rows.Next() {
-		area, err := scanArea(rows)
+		epic, err := scanEpic(rows)
 		if err != nil {
 			return nil, err
 		}
-		areas = append(areas, area)
+		epics = append(epics, epic)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate areas: %w", err)
+		return nil, fmt.Errorf("iterate epics: %w", err)
 	}
-	return areas, nil
+	return epics, nil
 }
 
-func (s *Store) GetArea(ctx context.Context, projectID int64, slug string) (domain.Area, error) {
-	area, err := scanArea(s.db.QueryRowContext(ctx, `SELECT id, project_id, name, slug FROM areas WHERE project_id = ? AND slug = ?`, projectID, slug))
+func (s *Store) GetEpic(ctx context.Context, projectID int64, slug string) (domain.Epic, error) {
+	epic, err := scanEpic(s.db.QueryRowContext(ctx, epicSelect+` WHERE e.project_id = ? AND e.slug = ?`+epicGroup, projectID, slug))
 	if err != nil {
-		return domain.Area{}, notFound(err, "area")
+		return domain.Epic{}, notFound(err, "epic")
 	}
-	return area, nil
+	return epic, nil
 }
 
-func (s *Store) DeleteArea(ctx context.Context, projectID int64, slug string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM areas WHERE project_id = ? AND slug = ?`, projectID, slug)
+// EpicUpdate lists the epic fields UpdateEpic may change; nil fields are kept.
+type EpicUpdate struct {
+	Name        *string
+	Description *string
+	Status      *domain.EpicStatus
+}
+
+// UpdateEpic changes an epic's name, description or status. The slug is fixed.
+// The misc epic's description may change, but it cannot be renamed or marked
+// done, and an epic with open tickets cannot be marked done.
+func (s *Store) UpdateEpic(ctx context.Context, projectID int64, slug string, update EpicUpdate) (domain.Epic, error) {
+	conn, err := beginImmediate(ctx, s.db)
 	if err != nil {
+		return domain.Epic{}, fmt.Errorf("begin epic update: %w", err)
+	}
+	defer conn.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	epic, err := scanEpic(conn.QueryRowContext(ctx, epicSelect+` WHERE e.project_id = ? AND e.slug = ?`+epicGroup, projectID, slug))
+	if err != nil {
+		return domain.Epic{}, notFound(err, "epic")
+	}
+	if update.Name != nil {
+		name := domain.NormalizeName(*update.Name)
+		if name == "" {
+			return domain.Epic{}, errors.New("epic name is required")
+		}
+		if epic.IsMisc() && name != epic.Name {
+			return domain.Epic{}, &RuleError{Kind: ErrEpicReserved, Message: "the Misc epic is built in and cannot be renamed"}
+		}
+		epic.Name = name
+	}
+	if update.Description != nil {
+		epic.Description = *update.Description
+	}
+	if update.Status != nil {
+		status := domain.EpicStatus(strings.ToLower(strings.TrimSpace(string(*update.Status))))
+		if !status.Valid() {
+			return domain.Epic{}, fmt.Errorf("invalid epic status %q", status)
+		}
+		if status == domain.EpicStatusDone && epic.Status != domain.EpicStatusDone {
+			if epic.IsMisc() {
+				return domain.Epic{}, &RuleError{Kind: ErrEpicReserved, Message: "the Misc epic is built in and cannot be marked done"}
+			}
+			if epic.Progress.Open > 0 {
+				return domain.Epic{}, &RuleError{Kind: ErrEpicOpenTickets, Message: fmt.Sprintf("epic %s still has %d open ticket(s) (backlog, in-progress or review); finish or cancel them, or move them to another epic, before marking it done", epic.Slug, epic.Progress.Open)}
+			}
+		}
+		epic.Status = status
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE epics SET name = ?, description = ?, status = ?, updated_at = ? WHERE id = ?`, epic.Name, epic.Description, epic.Status, timestamp(time.Now()), epic.ID); err != nil {
+		return domain.Epic{}, classifyError(err)
+	}
+	updated, err := scanEpic(conn.QueryRowContext(ctx, epicSelect+` WHERE e.id = ?`+epicGroup, epic.ID))
+	if err != nil {
+		return domain.Epic{}, fmt.Errorf("read updated epic: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return domain.Epic{}, fmt.Errorf("commit epic update: %w", err)
+	}
+	committed = true
+	return updated, nil
+}
+
+// DeleteEpic removes an empty epic. The misc epic and epics that still have
+// tickets cannot be deleted.
+func (s *Store) DeleteEpic(ctx context.Context, projectID int64, slug string) error {
+	conn, err := beginImmediate(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("begin epic deletion: %w", err)
+	}
+	defer conn.Close()
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	epic, err := scanEpic(conn.QueryRowContext(ctx, epicSelect+` WHERE e.project_id = ? AND e.slug = ?`+epicGroup, projectID, slug))
+	if err != nil {
+		return notFound(err, "epic")
+	}
+	if epic.IsMisc() {
+		return &RuleError{Kind: ErrEpicReserved, Message: "the Misc epic is built in and cannot be deleted"}
+	}
+	if epic.Progress.Total > 0 {
+		return &RuleError{Kind: ErrEpicHasTickets, Message: fmt.Sprintf("epic %s still has %d ticket(s); move or delete them before deleting the epic", epic.Slug, epic.Progress.Total)}
+	}
+	if _, err := conn.ExecContext(ctx, `DELETE FROM epics WHERE id = ?`, epic.ID); err != nil {
 		return classifyError(err)
 	}
-	return requireAffected(result, "area")
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit epic deletion: %w", err)
+	}
+	committed = true
+	return nil
 }
 
-func (s *Store) CreateTicket(ctx context.Context, project domain.Project, areaID, parentID *int64, title, description string, ticketType domain.TicketType, priority domain.Priority) (domain.Ticket, error) {
+// checkTicketEpic verifies, inside a transaction, that epicID is an epic of
+// projectID that is open.
+func checkTicketEpic(ctx context.Context, conn *sql.Conn, projectID, epicID int64) error {
+	var epicProject int64
+	var slug string
+	var status domain.EpicStatus
+	if err := conn.QueryRowContext(ctx, `SELECT project_id, slug, status FROM epics WHERE id = ?`, epicID).Scan(&epicProject, &slug, &status); err != nil {
+		return notFound(err, "epic")
+	}
+	if epicProject != projectID {
+		return fmt.Errorf("epic belongs to another project: %w", ErrConflict)
+	}
+	if status == domain.EpicStatusDone {
+		return epicDoneError(slug)
+	}
+	return nil
+}
+
+func epicDoneError(slug string) error {
+	return &RuleError{Kind: ErrEpicDone, Message: fmt.Sprintf("epic %s is done: reopen it or use another epic", slug)}
+}
+
+func (s *Store) CreateTicket(ctx context.Context, project domain.Project, epicID int64, parentID *int64, title, description string, ticketType domain.TicketType, priority domain.Priority) (domain.Ticket, error) {
 	project.Normalize()
 	if project.ID <= 0 {
 		return domain.Ticket{}, fmt.Errorf("project ID must be positive")
@@ -346,7 +602,7 @@ func (s *Store) CreateTicket(ctx context.Context, project domain.Project, areaID
 		return domain.Ticket{}, err
 	}
 	ticket := domain.Ticket{
-		ProjectID: project.ID, AreaID: areaID, ParentID: parentID, Title: title, Description: description,
+		ProjectID: project.ID, EpicID: epicID, ParentID: parentID, Title: title, Description: description,
 		Type: ticketType, Status: domain.StatusBacklog, Priority: priority,
 	}
 	ticket.Normalize()
@@ -371,14 +627,8 @@ func (s *Store) CreateTicket(ctx context.Context, project domain.Project, areaID
 	if storedKey != project.Key {
 		return domain.Ticket{}, fmt.Errorf("project key changed: %w", ErrConflict)
 	}
-	if areaID != nil {
-		var areaProjectID int64
-		if err := conn.QueryRowContext(ctx, `SELECT project_id FROM areas WHERE id = ?`, *areaID).Scan(&areaProjectID); err != nil {
-			return domain.Ticket{}, notFound(err, "area")
-		}
-		if areaProjectID != project.ID {
-			return domain.Ticket{}, fmt.Errorf("area belongs to another project: %w", ErrConflict)
-		}
+	if err := checkTicketEpic(ctx, conn, project.ID, epicID); err != nil {
+		return domain.Ticket{}, err
 	}
 	if parentID != nil {
 		var parentProjectID int64
@@ -415,8 +665,8 @@ func (s *Store) CreateTicket(ctx context.Context, project domain.Project, areaID
 	if err := ticket.Validate(); err != nil {
 		return domain.Ticket{}, err
 	}
-	result, err := conn.ExecContext(ctx, `INSERT INTO tickets (project_id, area_id, parent_id, number, key, title, description, type, status, cancellation_reason, priority, flagged, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ticket.ProjectID, ticket.AreaID, ticket.ParentID, ticket.Number, ticket.Key, ticket.Title, ticket.Description, ticket.Type, ticket.Status, ticket.CancellationReason, ticket.Priority, boolInt(ticket.Flagged), ticket.Revision, timestamp(now), timestamp(now))
+	result, err := conn.ExecContext(ctx, `INSERT INTO tickets (project_id, epic_id, parent_id, number, key, title, description, type, status, cancellation_reason, priority, flagged, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ticket.ProjectID, ticket.EpicID, ticket.ParentID, ticket.Number, ticket.Key, ticket.Title, ticket.Description, ticket.Type, ticket.Status, ticket.CancellationReason, ticket.Priority, boolInt(ticket.Flagged), ticket.Revision, timestamp(now), timestamp(now))
 	if err != nil {
 		return domain.Ticket{}, classifyError(err)
 	}
@@ -432,7 +682,7 @@ func (s *Store) CreateTicket(ctx context.Context, project domain.Project, areaID
 }
 
 type TicketFilter struct {
-	AreaSlug  string
+	EpicSlug  string
 	ParentKey string
 	Status    domain.Status
 	Type      domain.TicketType
@@ -444,14 +694,14 @@ type TicketFilter struct {
 func (s *Store) ListTickets(ctx context.Context, projectID int64, filter TicketFilter) ([]domain.Ticket, error) {
 	query := ticketSelect
 	args := make([]any, 0, 7)
-	if filter.AreaSlug != "" {
-		query += ` LEFT JOIN areas a ON a.id = t.area_id`
+	if filter.EpicSlug != "" {
+		query += ` JOIN epics e ON e.id = t.epic_id`
 	}
 	query += ` WHERE t.project_id = ?`
 	args = append(args, projectID)
-	if filter.AreaSlug != "" {
-		query += ` AND a.slug = ?`
-		args = append(args, filter.AreaSlug)
+	if filter.EpicSlug != "" {
+		query += ` AND e.slug = ?`
+		args = append(args, filter.EpicSlug)
 	}
 	if filter.ParentKey != "" {
 		query += ` AND p.key = ?`
@@ -533,7 +783,8 @@ func (s *Store) UpdateTicket(ctx context.Context, ticket domain.Ticket, expected
 	// the fields this method changes.
 	previousStatus := stored.Status
 	previousReason := stored.CancellationReason
-	stored.AreaID = ticket.AreaID
+	previousEpicID := stored.EpicID
+	stored.EpicID = ticket.EpicID
 	stored.Title = ticket.Title
 	stored.Description = ticket.Description
 	stored.Type = ticket.Type
@@ -545,19 +796,18 @@ func (s *Store) UpdateTicket(ctx context.Context, ticket domain.Ticket, expected
 	if err := stored.Validate(); err != nil {
 		return domain.Ticket{}, err
 	}
-	if stored.AreaID != nil {
-		var areaProjectID int64
-		if err := conn.QueryRowContext(ctx, `SELECT project_id FROM areas WHERE id = ?`, *stored.AreaID).Scan(&areaProjectID); err != nil {
-			return domain.Ticket{}, notFound(err, "area")
-		}
-		if areaProjectID != stored.ProjectID {
-			return domain.Ticket{}, fmt.Errorf("area belongs to another project: %w", ErrConflict)
+	// A done epic takes no new work: moving into it, or reopening one of its
+	// closed tickets, is refused. Closing or editing tickets there is fine.
+	reopening := (previousStatus == domain.StatusDone || previousStatus == domain.StatusCancelled) && stored.Status != previousStatus && stored.Status != domain.StatusDone && stored.Status != domain.StatusCancelled
+	if stored.EpicID != previousEpicID || reopening {
+		if err := checkTicketEpic(ctx, conn, stored.ProjectID, stored.EpicID); err != nil {
+			return domain.Ticket{}, err
 		}
 	}
 
 	now := time.Now().UTC()
-	query := `UPDATE tickets SET area_id = ?, title = ?, description = ?, type = ?, status = ?, cancellation_reason = ?, priority = ?, flagged = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND key = ?`
-	args := []any{stored.AreaID, stored.Title, stored.Description, stored.Type, stored.Status, stored.CancellationReason, stored.Priority, boolInt(stored.Flagged), timestamp(now), stored.ID, stored.ProjectID, stored.Key}
+	query := `UPDATE tickets SET epic_id = ?, title = ?, description = ?, type = ?, status = ?, cancellation_reason = ?, priority = ?, flagged = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND project_id = ? AND key = ?`
+	args := []any{stored.EpicID, stored.Title, stored.Description, stored.Type, stored.Status, stored.CancellationReason, stored.Priority, boolInt(stored.Flagged), timestamp(now), stored.ID, stored.ProjectID, stored.Key}
 	if expectedRevision != nil {
 		query += ` AND revision = ?`
 		args = append(args, *expectedRevision)
@@ -640,7 +890,7 @@ func (s *Store) DeleteTicket(ctx context.Context, projectID int64, key string) e
 	return requireAffected(result, "ticket")
 }
 
-const ticketSelect = `SELECT t.id, t.project_id, t.area_id, t.parent_id, p.key, t.number, t.key, t.title, t.description, t.type, t.status, t.cancellation_reason, t.priority, t.flagged, t.revision, t.created_at, t.updated_at FROM tickets t LEFT JOIN tickets p ON p.id = t.parent_id`
+const ticketSelect = `SELECT t.id, t.project_id, t.epic_id, t.parent_id, p.key, t.number, t.key, t.title, t.description, t.type, t.status, t.cancellation_reason, t.priority, t.flagged, t.revision, t.created_at, t.updated_at FROM tickets t LEFT JOIN tickets p ON p.id = t.parent_id`
 
 type rowScanner interface {
 	Scan(...any) error
@@ -654,25 +904,33 @@ func scanProject(row rowScanner) (domain.Project, error) {
 	return project, nil
 }
 
-func scanArea(row rowScanner) (domain.Area, error) {
-	var area domain.Area
-	if err := row.Scan(&area.ID, &area.ProjectID, &area.Name, &area.Slug); err != nil {
-		return domain.Area{}, fmt.Errorf("scan area: %w", err)
+func scanEpic(row rowScanner) (domain.Epic, error) {
+	var epic domain.Epic
+	var createdAt, updatedAt string
+	if err := row.Scan(&epic.ID, &epic.ProjectID, &epic.Name, &epic.Slug, &epic.Description, &epic.Status, &createdAt, &updatedAt,
+		&epic.Progress.Total, &epic.Progress.Done, &epic.Progress.Cancelled, &epic.Progress.Open); err != nil {
+		return domain.Epic{}, fmt.Errorf("scan epic: %w", err)
 	}
-	return area, nil
+	var err error
+	if epic.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		return domain.Epic{}, fmt.Errorf("parse epic creation time: %w", err)
+	}
+	if epic.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
+		return domain.Epic{}, fmt.Errorf("parse epic update time: %w", err)
+	}
+	epic.CreatedAt = epic.CreatedAt.UTC()
+	epic.UpdatedAt = epic.UpdatedAt.UTC()
+	return epic, nil
 }
 
 func scanTicket(row rowScanner) (domain.Ticket, error) {
 	var ticket domain.Ticket
-	var areaID, parentID sql.NullInt64
+	var parentID sql.NullInt64
 	var parentKey, cancellationReason sql.NullString
 	var flagged int
 	var createdAt, updatedAt string
-	if err := row.Scan(&ticket.ID, &ticket.ProjectID, &areaID, &parentID, &parentKey, &ticket.Number, &ticket.Key, &ticket.Title, &ticket.Description, &ticket.Type, &ticket.Status, &cancellationReason, &ticket.Priority, &flagged, &ticket.Revision, &createdAt, &updatedAt); err != nil {
+	if err := row.Scan(&ticket.ID, &ticket.ProjectID, &ticket.EpicID, &parentID, &parentKey, &ticket.Number, &ticket.Key, &ticket.Title, &ticket.Description, &ticket.Type, &ticket.Status, &cancellationReason, &ticket.Priority, &flagged, &ticket.Revision, &createdAt, &updatedAt); err != nil {
 		return domain.Ticket{}, fmt.Errorf("scan ticket: %w", err)
-	}
-	if areaID.Valid {
-		ticket.AreaID = &areaID.Int64
 	}
 	if parentID.Valid {
 		ticket.ParentID = &parentID.Int64

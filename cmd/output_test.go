@@ -29,10 +29,13 @@ func TestProtectDefaultDatabaseDir(t *testing.T) {
 }
 
 func TestAgentGuideCoversMutationSafety(t *testing.T) {
-	for _, required := range []string{"status:   backlog | in-progress | review | done | cancelled", "--reason", "--parent", "ticket note add", "Karya generates the UTC timestamp", "never blindly retry", "karya use PROJECT", "`.karya`, configuration", "nearest associated ancestor"} {
+	for _, required := range []string{"status:   backlog | in-progress | review | done | cancelled", "--reason", "--parent", "ticket note add", "Karya generates the UTC timestamp", "never blindly retry", "karya use PROJECT", "`.karya`, configuration", "nearest associated ancestor", "karya epic list --json", "epic update offline-mode --status done", "Use `misc` only for small work", "Do not\n   create an Epic for one or two Tickets", "A done Epic takes no new Tickets", "new Epic", "--epic"} {
 		if !strings.Contains(agentGuide, required) {
 			t.Errorf("agent guide does not contain %q", required)
 		}
+	}
+	if strings.Contains(strings.ToLower(agentGuide), "area") {
+		t.Fatal("agent guide still mentions areas")
 	}
 	if strings.Contains(agentGuide, "task | bug | spike | scope") {
 		t.Fatal("agent guide still advertises the removed scope type")

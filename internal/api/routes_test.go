@@ -68,7 +68,7 @@ func runRejects(t *testing.T, h http.Handler, method string, cases []writeCase) 
 	}
 }
 
-// seed creates project APP with area api and ticket APP-1, and project OTHER
+// seed creates project APP with epic api and ticket APP-1, and project OTHER
 // with ticket OTHER-1.
 func seed(t *testing.T) (*Handler, *service.Service) {
 	t.Helper()
@@ -78,11 +78,11 @@ func seed(t *testing.T) (*Handler, *service.Service) {
 		if _, err := svc.CreateProject(ctx, key, key); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: key, Title: "First"}); err != nil {
+		if _, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: key, EpicSlug: "misc", Title: "First"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := svc.CreateArea(ctx, "APP", "API", ""); err != nil {
+	if _, err := svc.CreateEpic(ctx, "APP", "API", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	return h, svc
@@ -113,54 +113,66 @@ func TestCreateProject(t *testing.T) {
 	}
 }
 
-func TestCreateArea(t *testing.T) {
+func TestCreateEpic(t *testing.T) {
 	h, svc := seed(t)
-	area := decodeStatus[domain.Area](t, send(t, h, http.MethodPost, "/api/v1/projects/APP/areas", `{"name":"Sync Engine"}`, nil), http.StatusCreated)
-	if area.Slug != "sync-engine" || area.Name != "Sync Engine" {
-		t.Fatalf("area = %+v", area)
+	epic := decodeStatus[domain.Epic](t, send(t, h, http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"Sync Engine"}`, nil), http.StatusCreated)
+	if epic.Slug != "sync-engine" || epic.Name != "Sync Engine" {
+		t.Fatalf("epic = %+v", epic)
 	}
-	area = decodeStatus[domain.Area](t, send(t, h, http.MethodPost, "/api/v1/projects/APP/areas", `{"name":"Web UI","slug":"Front End"}`, nil), http.StatusCreated)
-	if area.Slug != "front-end" {
-		t.Fatalf("area = %+v", area)
+	epic = decodeStatus[domain.Epic](t, send(t, h, http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"Web UI","slug":"Front End"}`, nil), http.StatusCreated)
+	if epic.Slug != "front-end" {
+		t.Fatalf("epic = %+v", epic)
 	}
 	runRejects(t, h, http.MethodPost, []writeCase{
-		{"duplicate", "/api/v1/projects/APP/areas", `{"name":"api"}`, http.StatusConflict, "already exists"},
-		{"no name", "/api/v1/projects/APP/areas", `{"slug":"x"}`, http.StatusBadRequest, "name is required"},
-		{"unsluggable name", "/api/v1/projects/APP/areas", `{"name":"!!!"}`, http.StatusBadRequest, "slug"},
-		{"unsluggable slug", "/api/v1/projects/APP/areas", `{"name":"ok","slug":"!!!"}`, http.StatusBadRequest, "slug"},
-		{"bad project key", "/api/v1/projects/a-b/areas", `{"name":"x"}`, http.StatusBadRequest, "project key"},
-		{"unknown project", "/api/v1/projects/NOPE/areas", `{"name":"x"}`, http.StatusNotFound, "not found"},
-		{"unknown field", "/api/v1/projects/APP/areas", `{"name":"x","project_id":2}`, http.StatusBadRequest, "unknown field"},
+		{"duplicate", "/api/v1/projects/APP/epics", `{"name":"api"}`, http.StatusConflict, "already exists"},
+		{"no name", "/api/v1/projects/APP/epics", `{"slug":"x"}`, http.StatusBadRequest, "name is required"},
+		{"unsluggable name", "/api/v1/projects/APP/epics", `{"name":"!!!"}`, http.StatusBadRequest, "slug"},
+		{"unsluggable slug", "/api/v1/projects/APP/epics", `{"name":"ok","slug":"!!!"}`, http.StatusBadRequest, "slug"},
+		{"bad project key", "/api/v1/projects/a-b/epics", `{"name":"x"}`, http.StatusBadRequest, "project key"},
+		{"unknown project", "/api/v1/projects/NOPE/epics", `{"name":"x"}`, http.StatusNotFound, "not found"},
+		{"unknown field", "/api/v1/projects/APP/epics", `{"name":"x","project_id":2}`, http.StatusBadRequest, "unknown field"},
+		{"misc by name", "/api/v1/projects/APP/epics", `{"name":"Misc"}`, http.StatusConflict, "reserved"},
+		{"misc by slug", "/api/v1/projects/APP/epics", `{"name":"Other","slug":"misc"}`, http.StatusConflict, "reserved"},
 	})
-	if areas, _ := svc.ListAreas(context.Background(), "APP"); len(areas) != 3 {
-		t.Fatalf("areas = %+v", areas)
+	if epics, _ := svc.ListEpics(context.Background(), "APP"); len(epics) != 4 {
+		t.Fatalf("epics = %+v", epics)
 	}
 }
 
 func TestCreateTicket(t *testing.T) {
 	h, svc := seed(t)
-	ticket := decodeStatus[domain.Ticket](t, send(t, h, http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"Plain"}`, nil), http.StatusCreated)
-	if ticket.Key != "APP-2" || ticket.Status != domain.StatusBacklog || ticket.Type != domain.TicketTypeTask || ticket.Priority != domain.PriorityMedium || ticket.Revision != 1 || ticket.AreaID != nil || ticket.ParentKey != nil {
+	ticket := decodeStatus[domain.Ticket](t, send(t, h, http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"Plain","epic":"misc"}`, nil), http.StatusCreated)
+	if ticket.Key != "APP-2" || ticket.Status != domain.StatusBacklog || ticket.Type != domain.TicketTypeTask || ticket.Priority != domain.PriorityMedium || ticket.Revision != 1 || ticket.EpicID == 0 || ticket.ParentKey != nil {
 		t.Fatalf("ticket = %+v", ticket)
 	}
 	ticket = decodeStatus[domain.Ticket](t, send(t, h, http.MethodPost, "/api/v1/tickets?project=APP",
-		`{"title":" Full  one ","description":"## Body\n","area":"api","type":"bug","priority":"high","parent":"app-1"}`, nil), http.StatusCreated)
-	if ticket.Title != "Full one" || ticket.Description != "## Body\n" || ticket.AreaID == nil || ticket.Type != domain.TicketTypeBug || ticket.Priority != domain.PriorityHigh || ticket.ParentKey == nil || *ticket.ParentKey != "APP-1" {
+		`{"title":" Full  one ","description":"## Body\n","epic":"api","type":"bug","priority":"high","parent":"app-1"}`, nil), http.StatusCreated)
+	if ticket.Title != "Full one" || ticket.Description != "## Body\n" || ticket.EpicID == 0 || ticket.Type != domain.TicketTypeBug || ticket.Priority != domain.PriorityHigh || ticket.ParentKey == nil || *ticket.ParentKey != "APP-1" {
 		t.Fatalf("ticket = %+v", ticket)
 	}
 	const target = "/api/v1/tickets?project=APP"
+	if _, err := svc.CreateEpic(context.Background(), "APP", "Finished", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	finished := domain.EpicStatusDone
+	if _, err := svc.UpdateEpic(context.Background(), service.EpicUpdateInput{ProjectKey: "APP", Slug: "finished", Status: &finished}); err != nil {
+		t.Fatal(err)
+	}
 	runRejects(t, h, http.MethodPost, []writeCase{
-		{"no project", "/api/v1/tickets", `{"title":"x"}`, http.StatusBadRequest, "project is required"},
-		{"unknown project", "/api/v1/tickets?project=NOPE", `{"title":"x"}`, http.StatusNotFound, "not found"},
-		{"no title", target, `{"description":"x"}`, http.StatusBadRequest, "title is required"},
-		{"bad type", target, `{"title":"x","type":"scope"}`, http.StatusBadRequest, "type"},
-		{"bad priority", target, `{"title":"x","priority":"urgent"}`, http.StatusBadRequest, "priority"},
-		{"unsluggable area", target, `{"title":"x","area":"!!"}`, http.StatusBadRequest, "area"},
-		{"unknown area", target, `{"title":"x","area":"nope"}`, http.StatusNotFound, "area"},
-		{"bad parent", target, `{"title":"x","parent":"nope"}`, http.StatusBadRequest, "parent"},
-		{"unknown parent", target, `{"title":"x","parent":"APP-99"}`, http.StatusNotFound, "parent"},
-		{"parent in another project", target, `{"title":"x","parent":"OTHER-1"}`, http.StatusNotFound, "parent"},
-		{"status not settable", target, `{"title":"x","status":"done"}`, http.StatusBadRequest, "unknown field"},
+		{"no project", "/api/v1/tickets", `{"title":"x","epic":"misc"}`, http.StatusBadRequest, "project is required"},
+		{"unknown project", "/api/v1/tickets?project=NOPE", `{"title":"x","epic":"misc"}`, http.StatusNotFound, "not found"},
+		{"no title", target, `{"description":"x","epic":"misc"}`, http.StatusBadRequest, "title is required"},
+		{"bad type", target, `{"title":"x","epic":"misc","type":"scope"}`, http.StatusBadRequest, "type"},
+		{"bad priority", target, `{"title":"x","epic":"misc","priority":"urgent"}`, http.StatusBadRequest, "priority"},
+		{"missing epic", target, `{"title":"x"}`, http.StatusBadRequest, "epic is required: pass one of the open epics: api, misc"},
+		{"blank epic", target, `{"title":"x","epic":"  "}`, http.StatusBadRequest, "epic is required"},
+		{"unsluggable epic", target, `{"title":"x","epic":"!!"}`, http.StatusBadRequest, "epic"},
+		{"unknown epic", target, `{"title":"x","epic":"nope"}`, http.StatusNotFound, "epic"},
+		{"done epic", target, `{"title":"x","epic":"finished"}`, http.StatusConflict, "is done"},
+		{"bad parent", target, `{"title":"x","epic":"misc","parent":"nope"}`, http.StatusBadRequest, "parent"},
+		{"unknown parent", target, `{"title":"x","epic":"misc","parent":"APP-99"}`, http.StatusNotFound, "parent"},
+		{"parent in another project", target, `{"title":"x","epic":"misc","parent":"OTHER-1"}`, http.StatusNotFound, "parent"},
+		{"status not settable", target, `{"title":"x","epic":"misc","status":"done"}`, http.StatusBadRequest, "unknown field"},
 	})
 	if tickets, _ := svc.ListTickets(context.Background(), service.TicketListInput{ProjectKey: "APP"}); len(tickets) != 3 {
 		t.Fatalf("tickets = %d", len(tickets))
@@ -171,13 +183,13 @@ func TestPatchTicketFields(t *testing.T) {
 	h, svc := seed(t)
 	const target = "/api/v1/tickets/APP-1?project=APP"
 	ticket := decodeStatus[domain.Ticket](t, send(t, h, http.MethodPatch, target,
-		`{"revision":1,"title":" New  title ","description":"Text","area":"api","type":"spike","priority":"low","flagged":true}`, nil), http.StatusOK)
-	if ticket.Title != "New title" || ticket.Description != "Text" || ticket.AreaID == nil || ticket.Type != domain.TicketTypeSpike || ticket.Priority != domain.PriorityLow || !ticket.Flagged || ticket.Status != domain.StatusBacklog || ticket.Revision != 2 {
+		`{"revision":1,"title":" New  title ","description":"Text","epic":"api","type":"spike","priority":"low","flagged":true}`, nil), http.StatusOK)
+	if ticket.Title != "New title" || ticket.Description != "Text" || ticket.EpicID == 0 || ticket.Type != domain.TicketTypeSpike || ticket.Priority != domain.PriorityLow || !ticket.Flagged || ticket.Status != domain.StatusBacklog || ticket.Revision != 2 {
 		t.Fatalf("ticket = %+v", ticket)
 	}
 	// Only the fields passed change; empty strings and false are real values.
-	ticket = decodeStatus[domain.Ticket](t, send(t, h, http.MethodPatch, target, `{"revision":2,"area":"","description":"","flagged":false}`, nil), http.StatusOK)
-	if ticket.AreaID != nil || ticket.Description != "" || ticket.Flagged || ticket.Title != "New title" || ticket.Type != domain.TicketTypeSpike || ticket.Revision != 3 {
+	ticket = decodeStatus[domain.Ticket](t, send(t, h, http.MethodPatch, target, `{"revision":2,"epic":"misc","description":"","flagged":false}`, nil), http.StatusOK)
+	if ticket.EpicID == 0 || ticket.Description != "" || ticket.Flagged || ticket.Title != "New title" || ticket.Type != domain.TicketTypeSpike || ticket.Revision != 3 {
 		t.Fatalf("ticket = %+v", ticket)
 	}
 	// Editing a cancelled ticket keeps its reason.
@@ -186,9 +198,16 @@ func TestPatchTicketFields(t *testing.T) {
 	if ticket.Status != domain.StatusCancelled || ticket.CancellationReason == nil || *ticket.CancellationReason != "No" {
 		t.Fatalf("ticket = %+v", ticket)
 	}
+	if _, err := svc.CreateEpic(context.Background(), "APP", "Finished", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	finished := domain.EpicStatusDone
+	if _, err := svc.UpdateEpic(context.Background(), service.EpicUpdateInput{ProjectKey: "APP", Slug: "finished", Status: &finished}); err != nil {
+		t.Fatal(err)
+	}
 	runRejects(t, h, http.MethodPatch, []writeCase{
 		{"stale revision", target, `{"revision":1,"title":"Overwrite"}`, http.StatusConflict, "changed since"},
-		{"stale revision, area", target, `{"revision":1,"area":"api"}`, http.StatusConflict, "changed since"},
+		{"stale revision, epic", target, `{"revision":1,"epic":"api"}`, http.StatusConflict, "changed since"},
 		{"no revision", target, `{"title":"x"}`, http.StatusBadRequest, "revision is required"},
 		{"zero revision", target, `{"revision":0,"title":"x"}`, http.StatusBadRequest, "revision is required"},
 		{"nothing to change", target, `{"revision":5}`, http.StatusBadRequest, "nothing to change"},
@@ -197,8 +216,10 @@ func TestPatchTicketFields(t *testing.T) {
 		{"bad type", target, `{"revision":5,"type":""}`, http.StatusBadRequest, "type"},
 		{"bad priority", target, `{"revision":5,"priority":"urgent"}`, http.StatusBadRequest, "priority"},
 		{"bad flagged", target, `{"revision":5,"flagged":"yes"}`, http.StatusBadRequest, "invalid JSON body"},
-		{"unsluggable area", target, `{"revision":5,"area":"!!"}`, http.StatusBadRequest, "area"},
-		{"unknown area", target, `{"revision":5,"area":"nope"}`, http.StatusNotFound, "area"},
+		{"blank epic", target, `{"revision":5,"epic":""}`, http.StatusBadRequest, "epic must not be empty"},
+		{"unsluggable epic", target, `{"revision":5,"epic":"!!"}`, http.StatusBadRequest, "epic"},
+		{"unknown epic", target, `{"revision":5,"epic":"nope"}`, http.StatusNotFound, "epic"},
+		{"done epic", target, `{"revision":5,"epic":"finished"}`, http.StatusConflict, "is done"},
 		{"reason alone", target, `{"revision":5,"reason":"x"}`, http.StatusBadRequest, "only accepted when cancelling"},
 		{"reason with title", target, `{"revision":5,"title":"x","reason":"x"}`, http.StatusBadRequest, "only accepted when cancelling"},
 		{"parent is fixed", target, `{"revision":5,"parent":"APP-2"}`, http.StatusBadRequest, "unknown field"},
@@ -242,8 +263,8 @@ func TestAddNote(t *testing.T) {
 
 var writeRoutes = []struct{ method, target, body string }{
 	{http.MethodPost, "/api/v1/projects", `{"key":"NEW","name":"New"}`},
-	{http.MethodPost, "/api/v1/projects/APP/areas", `{"name":"New"}`},
-	{http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"New"}`},
+	{http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"New"}`},
+	{http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"New","epic":"misc"}`},
 	{http.MethodPatch, "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"title":"New"}`},
 	{http.MethodPost, "/api/v1/tickets/APP-1/notes?project=APP", `{"body":"New"}`},
 }
@@ -276,11 +297,11 @@ func TestWriteGuard(t *testing.T) {
 	}
 	ctx := context.Background()
 	projects, _ := svc.ListProjects(ctx)
-	areas, _ := svc.ListAreas(ctx, "APP")
+	epics, _ := svc.ListEpics(ctx, "APP")
 	tickets, _ := svc.ListTickets(ctx, service.TicketListInput{ProjectKey: "APP"})
 	notes, _ := svc.ListTicketNotes(ctx, "APP", "APP-1")
-	if len(projects) != 2 || len(areas) != 1 || len(tickets) != 1 || tickets[0].Revision != 1 || len(notes) != 0 {
-		t.Fatalf("rejected requests wrote: %v %v %v %v", projects, areas, tickets, notes)
+	if len(projects) != 2 || len(epics) != 2 || len(tickets) != 1 || tickets[0].Revision != 1 || len(notes) != 0 {
+		t.Fatalf("rejected requests wrote: %v %v %v %v", projects, epics, tickets, notes)
 	}
 	// The same requests pass from the page itself, by Fetch Metadata or by Origin.
 	for i, route := range writeRoutes {
@@ -299,8 +320,8 @@ func TestMethodsNotAllowed(t *testing.T) {
 	allowed := map[string]string{
 		"/api/v1/projects":                          "GET, HEAD, POST",
 		"/api/v1/projects/APP":                      "GET, HEAD",
-		"/api/v1/projects/APP/areas":                "GET, HEAD, POST",
-		"/api/v1/projects/APP/areas/api":            "GET, HEAD",
+		"/api/v1/projects/APP/epics":                "GET, HEAD, POST",
+		"/api/v1/projects/APP/epics/api":            "GET, HEAD",
 		"/api/v1/tickets?project=APP":               "GET, HEAD, POST",
 		"/api/v1/tickets/APP-1?project=APP":         "GET, HEAD, PATCH",
 		"/api/v1/tickets/APP-1/notes?project=APP":   "GET, HEAD, POST",

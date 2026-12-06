@@ -95,7 +95,7 @@ func TestOpenTreatsDatabasePathAsLiteralAndProtectsNewStorage(t *testing.T) {
 	}
 }
 
-func TestProjectAndAreaCRUD(t *testing.T) {
+func TestProjectAndEpicCRUD(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 
@@ -116,28 +116,28 @@ func TestProjectAndAreaCRUD(t *testing.T) {
 		t.Fatalf("duplicate project error = %v, want ErrAlreadyExists", err)
 	}
 
-	areaB, err := store.CreateArea(ctx, domain.Area{ProjectID: alpha.ID, Name: "Beta Area", Slug: "beta"})
+	epicB, err := store.CreateEpic(ctx, domain.Epic{ProjectID: alpha.ID, Name: "Beta Area", Slug: "beta"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	areaA, err := store.CreateArea(ctx, domain.Area{ProjectID: alpha.ID, Name: "Alpha Area", Slug: "alpha"})
+	epicA, err := store.CreateEpic(ctx, domain.Epic{ProjectID: alpha.ID, Name: "Alpha Area", Slug: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	areas, err := store.ListAreas(ctx, alpha.ID)
+	epics, err := store.ListEpics(ctx, alpha.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(areas) != 2 || areas[0].ID != areaA.ID || areas[1].ID != areaB.ID {
-		t.Fatalf("ListAreas() = %+v", areas)
+	if len(epics) != 3 || epics[0].ID != epicA.ID || epics[1].ID != epicB.ID || epics[2].Slug != domain.MiscEpicSlug {
+		t.Fatalf("ListEpics() = %+v", epics)
 	}
-	if got, err := store.GetArea(ctx, alpha.ID, "alpha"); err != nil || got != areaA {
-		t.Fatalf("GetArea() = %+v, %v", got, err)
+	if got, err := store.GetEpic(ctx, alpha.ID, "alpha"); err != nil || got != epicA {
+		t.Fatalf("GetEpic() = %+v, %v", got, err)
 	}
-	if _, err := store.CreateArea(ctx, domain.Area{ProjectID: alpha.ID, Name: "Again", Slug: "alpha"}); !errors.Is(err, ErrAlreadyExists) {
-		t.Fatalf("duplicate area error = %v, want ErrAlreadyExists", err)
+	if _, err := store.CreateEpic(ctx, domain.Epic{ProjectID: alpha.ID, Name: "Again", Slug: "alpha"}); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("duplicate epic error = %v, want ErrAlreadyExists", err)
 	}
-	if err := store.DeleteArea(ctx, alpha.ID, "beta"); err != nil {
+	if err := store.DeleteEpic(ctx, alpha.ID, "beta"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.DeleteProject(ctx, zulu.Key); err != nil {
@@ -148,23 +148,27 @@ func TestProjectAndAreaCRUD(t *testing.T) {
 	}
 }
 
-func TestTicketAllocationFiltersAndOptionalArea(t *testing.T) {
+func TestTicketAllocationAndFilters(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	project := createProject(t, store, "app", "Application")
-	area, err := store.CreateArea(ctx, domain.Area{ProjectID: project.ID, Name: "API", Slug: "api"})
+	epic, err := store.CreateEpic(ctx, domain.Epic{ProjectID: project.ID, Name: "API", Slug: "api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	misc, err := store.GetEpic(ctx, project.ID, domain.MiscEpicSlug)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	high := createTicket(t, store, project, nil, "Fix Search", domain.TicketTypeBug, domain.PriorityHigh)
-	medium := createTicket(t, store, project, &area.ID, "Add API", domain.TicketTypeTask, domain.PriorityMedium)
-	low := createTicket(t, store, project, &area.ID, "Plan release", domain.TicketTypeSpike, domain.PriorityLow)
+	high := createTicket(t, store, project, misc.ID, "Fix Search", domain.TicketTypeBug, domain.PriorityHigh)
+	medium := createTicket(t, store, project, epic.ID, "Add API", domain.TicketTypeTask, domain.PriorityMedium)
+	low := createTicket(t, store, project, epic.ID, "Plan release", domain.TicketTypeSpike, domain.PriorityLow)
 	if high.Number != 1 || high.Key != "APP-1" || medium.Number != 2 || low.Number != 3 {
 		t.Fatalf("ticket allocation: high=%+v medium=%+v low=%+v", high, medium, low)
 	}
-	if high.AreaID != nil {
-		t.Fatalf("unassigned ticket area ID = %v", *high.AreaID)
+	if high.EpicID != misc.ID {
+		t.Fatalf("misc ticket epic ID = %v", high.EpicID)
 	}
 	if high.Status != domain.StatusBacklog || high.Revision != 1 || high.CreatedAt.Location() != timeUTC {
 		t.Fatalf("created ticket = %+v", high)
@@ -177,7 +181,7 @@ func TestTicketAllocationFiltersAndOptionalArea(t *testing.T) {
 	if len(all) != 3 || all[0].ID != high.ID || all[1].ID != medium.ID || all[2].ID != low.ID {
 		t.Fatalf("priority order = %+v", all)
 	}
-	api, err := store.ListTickets(ctx, project.ID, TicketFilter{AreaSlug: "api", Type: domain.TicketTypeTask, Search: "api"})
+	api, err := store.ListTickets(ctx, project.ID, TicketFilter{EpicSlug: "api", Type: domain.TicketTypeTask, Search: "api"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,20 +202,20 @@ func TestTicketAllocationFiltersAndOptionalArea(t *testing.T) {
 	}
 }
 
-func TestTicketCrossProjectAreaRevisionAndForeignKeyProtection(t *testing.T) {
+func TestTicketCrossProjectEpicRevisionAndForeignKeyProtection(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	first := createProject(t, store, "one", "One")
 	second := createProject(t, store, "two", "Two")
-	area, err := store.CreateArea(ctx, domain.Area{ProjectID: second.ID, Name: "Other", Slug: "other"})
+	epic, err := store.CreateEpic(ctx, domain.Epic{ProjectID: second.ID, Name: "Other", Slug: "other"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateTicket(ctx, first, &area.ID, nil, "Wrong area", "", domain.TicketTypeTask, domain.PriorityLow); !errors.Is(err, ErrConflict) {
-		t.Fatalf("cross-project area error = %v, want ErrConflict", err)
+	if _, err := store.CreateTicket(ctx, first, epic.ID, nil, "Wrong epic", "", domain.TicketTypeTask, domain.PriorityLow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cross-project epic error = %v, want ErrConflict", err)
 	}
 
-	ticket := createTicket(t, store, second, &area.ID, "Update me", domain.TicketTypeTask, domain.PriorityMedium)
+	ticket := createTicket(t, store, second, epic.ID, "Update me", domain.TicketTypeTask, domain.PriorityMedium)
 	ticket.Title = "Updated"
 	updated, err := store.UpdateTicket(ctx, ticket, &ticket.Revision)
 	if err != nil {
@@ -223,8 +227,8 @@ func TestTicketCrossProjectAreaRevisionAndForeignKeyProtection(t *testing.T) {
 	if _, err := store.UpdateTicket(ctx, ticket, &ticket.Revision); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale revision error = %v, want ErrConflict", err)
 	}
-	if err := store.DeleteArea(ctx, second.ID, area.Slug); !errors.Is(err, ErrConflict) {
-		t.Fatalf("delete referenced area error = %v, want ErrConflict", err)
+	if err := store.DeleteEpic(ctx, second.ID, epic.Slug); !errors.Is(err, ErrEpicHasTickets) {
+		t.Fatalf("delete referenced epic error = %v, want ErrEpicHasTickets", err)
 	}
 	if err := store.DeleteProject(ctx, second.Key); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete referenced project error = %v, want ErrConflict", err)
@@ -232,7 +236,7 @@ func TestTicketCrossProjectAreaRevisionAndForeignKeyProtection(t *testing.T) {
 	if err := store.DeleteTicket(ctx, second.ID, ticket.Key); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteArea(ctx, second.ID, area.Slug); err != nil {
+	if err := store.DeleteEpic(ctx, second.ID, epic.Slug); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.DeleteProject(ctx, second.Key); err != nil {
@@ -254,6 +258,10 @@ func TestConcurrentTicketCreationAllocatesUniqueNumbers(t *testing.T) {
 	t.Cleanup(func() { _ = second.Close() })
 
 	project := createProject(t, first, "APP", "Application")
+	misc, err := first.GetEpic(context.Background(), project.ID, domain.MiscEpicSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stores := []*Store{first, second}
 	results := make(chan domain.Ticket, 20)
 	errs := make(chan error, 20)
@@ -263,7 +271,7 @@ func TestConcurrentTicketCreationAllocatesUniqueNumbers(t *testing.T) {
 		go func(store *Store) {
 			defer group.Done()
 			for range 10 {
-				ticket, err := store.CreateTicket(context.Background(), project, nil, nil, "Concurrent ticket", "", domain.TicketTypeTask, domain.PriorityMedium)
+				ticket, err := store.CreateTicket(context.Background(), project, misc.ID, nil, "Concurrent ticket", "", domain.TicketTypeTask, domain.PriorityMedium)
 				if err != nil {
 					errs <- err
 					return
@@ -291,20 +299,20 @@ func TestConcurrentTicketCreationAllocatesUniqueNumbers(t *testing.T) {
 	}
 }
 
-func TestParentNotesCancellationAndAreaMove(t *testing.T) {
+func TestParentNotesCancellationAndEpicMove(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	project := createProject(t, store, "APP", "Application")
-	firstArea, err := store.CreateArea(ctx, domain.Area{ProjectID: project.ID, Name: "First", Slug: "first"})
+	firstEpic, err := store.CreateEpic(ctx, domain.Epic{ProjectID: project.ID, Name: "First", Slug: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondArea, err := store.CreateArea(ctx, domain.Area{ProjectID: project.ID, Name: "Second", Slug: "second"})
+	secondEpic, err := store.CreateEpic(ctx, domain.Epic{ProjectID: project.ID, Name: "Second", Slug: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent := createTicket(t, store, project, &firstArea.ID, "Parent", domain.TicketTypeTask, domain.PriorityMedium)
-	child, err := store.CreateTicket(ctx, project, &firstArea.ID, &parent.ID, "Child", "Description", domain.TicketTypeTask, domain.PriorityHigh)
+	parent := createTicket(t, store, project, firstEpic.ID, "Parent", domain.TicketTypeTask, domain.PriorityMedium)
+	child, err := store.CreateTicket(ctx, project, firstEpic.ID, &parent.ID, "Child", "Description", domain.TicketTypeTask, domain.PriorityHigh)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +336,7 @@ func TestParentNotesCancellationAndAreaMove(t *testing.T) {
 		t.Fatalf("created note = %+v", note)
 	}
 
-	child.AreaID = &secondArea.ID
+	child.EpicID = secondEpic.ID
 	reason := "Replaced by a smaller child"
 	child.Status = domain.StatusCancelled
 	child.CancellationReason = &reason
@@ -336,7 +344,7 @@ func TestParentNotesCancellationAndAreaMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.AreaID == nil || *updated.AreaID != secondArea.ID || updated.Status != domain.StatusCancelled || updated.Revision != 2 {
+	if updated.EpicID != secondEpic.ID || updated.Status != domain.StatusCancelled || updated.Revision != 2 {
 		t.Fatalf("updated ticket = %+v", updated)
 	}
 	notes, err := store.ListTicketNotes(ctx, project.ID, child.Key)
@@ -444,9 +452,9 @@ func createProject(t *testing.T, store *Store, key, name string) domain.Project 
 	return project
 }
 
-func createTicket(t *testing.T, store *Store, project domain.Project, areaID *int64, title string, ticketType domain.TicketType, priority domain.Priority) domain.Ticket {
+func createTicket(t *testing.T, store *Store, project domain.Project, epicID int64, title string, ticketType domain.TicketType, priority domain.Priority) domain.Ticket {
 	t.Helper()
-	ticket, err := store.CreateTicket(context.Background(), project, areaID, nil, title, "Description", ticketType, priority)
+	ticket, err := store.CreateTicket(context.Background(), project, epicID, nil, title, "Description", ticketType, priority)
 	if err != nil {
 		t.Fatal(err)
 	}

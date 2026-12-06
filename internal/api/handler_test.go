@@ -22,15 +22,15 @@ func TestReadOnlyRoutesAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	area, err := svc.CreateArea(ctx, project.Key, "API", "")
+	epic, err := svc.CreateEpic(ctx, project.Key, "API", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: project.Key, AreaSlug: area.Slug, Title: "Repair API", Description: "Plain text", Type: domain.TicketTypeBug, Priority: domain.PriorityHigh})
+	first, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: project.Key, EpicSlug: epic.Slug, Title: "Repair API", Description: "Plain text", Type: domain.TicketTypeBug, Priority: domain.PriorityHigh})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: project.Key, Title: "Plan release", Type: domain.TicketTypeTask, Priority: domain.PriorityLow})
+	second, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: project.Key, EpicSlug: "misc", Title: "Plan release", Type: domain.TicketTypeTask, Priority: domain.PriorityLow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,14 +51,27 @@ func TestReadOnlyRoutesAndFilters(t *testing.T) {
 		t.Fatalf("project = %#v, want %#v", gotProject, project)
 	}
 
-	var areas []domain.Area
-	requestJSON(t, h, http.MethodGet, "/api/v1/projects/APP/areas", http.StatusOK, &areas)
-	if len(areas) != 1 || areas[0] != area {
-		t.Fatalf("areas = %#v", areas)
+	var epics []domain.Epic
+	requestJSON(t, h, http.MethodGet, "/api/v1/projects/APP/epics", http.StatusOK, &epics)
+	wantEpic, err := svc.GetEpic(ctx, project.Key, "api")
+	if err != nil {
+		t.Fatal(err)
 	}
+	if len(epics) != 2 || epics[0] != wantEpic || epics[1].Slug != "misc" || epics[0].Progress != (domain.EpicProgress{Total: 1, Open: 1}) {
+		t.Fatalf("epics = %#v", epics)
+	}
+	var raw []map[string]any
+	requestJSON(t, h, http.MethodGet, "/api/v1/projects/APP/epics", http.StatusOK, &raw)
+	for _, field := range []string{"id", "project_id", "name", "slug", "description", "status", "created_at", "updated_at", "progress"} {
+		if _, ok := raw[0][field]; !ok {
+			t.Errorf("epic JSON lacks %q: %v", field, raw[0])
+		}
+	}
+	var gone map[string]any
+	requestJSON(t, h, http.MethodGet, "/api/v1/projects/APP/areas", http.StatusNotFound, &gone)
 
 	var tickets []domain.Ticket
-	requestJSON(t, h, http.MethodGet, "/api/v1/tickets?project=APP&area=api&status=backlog&type=bug&priority=high&search=repair&flagged=true", http.StatusOK, &tickets)
+	requestJSON(t, h, http.MethodGet, "/api/v1/tickets?project=APP&epic=api&status=backlog&type=bug&priority=high&search=repair&flagged=true", http.StatusOK, &tickets)
 	if len(tickets) != 1 || tickets[0].Key != first.Key || !tickets[0].Flagged {
 		t.Fatalf("filtered tickets = %#v", tickets)
 	}
@@ -136,11 +149,11 @@ func TestTicketNotesParentAndCancellationRoutes(t *testing.T) {
 	if _, err := svc.CreateProject(ctx, "APP", "Application"); err != nil {
 		t.Fatal(err)
 	}
-	parent, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", Title: "Parent"})
+	parent, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Parent"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", ParentKey: parent.Key, Title: "Child"})
+	child, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", ParentKey: parent.Key, Title: "Child"})
 	if err != nil {
 		t.Fatal(err)
 	}

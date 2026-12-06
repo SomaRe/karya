@@ -18,13 +18,13 @@ func init() {
 	for _, command := range []*cobra.Command{ticketCreateCmd, ticketListCmd, ticketGetCmd, ticketUpdateCmd, ticketDeleteCmd, ticketNoteAddCmd, ticketNoteListCmd} {
 		command.Flags().String("project", "", "Project key (overrides directory context)")
 	}
-	ticketCreateCmd.Flags().String("area", "", "Area slug")
+	ticketCreateCmd.Flags().String("epic", "", "Epic slug (required)")
 	ticketCreateCmd.Flags().String("parent", "", "Parent ticket key")
 	ticketCreateCmd.Flags().String("description", "", "Ticket description")
 	ticketCreateCmd.Flags().String("type", "task", "Ticket type (task|bug|spike)")
 	ticketCreateCmd.Flags().String("priority", "medium", "Ticket priority (low|medium|high)")
 
-	ticketListCmd.Flags().String("area", "", "Filter by area slug")
+	ticketListCmd.Flags().String("epic", "", "Filter by epic slug")
 	ticketListCmd.Flags().String("parent", "", "Filter by parent ticket key")
 	ticketListCmd.Flags().String("status", "", "Filter by status")
 	ticketListCmd.Flags().String("type", "", "Filter by type")
@@ -34,7 +34,7 @@ func init() {
 
 	ticketUpdateCmd.Flags().String("title", "", "Ticket title")
 	ticketUpdateCmd.Flags().String("description", "", "Ticket description")
-	ticketUpdateCmd.Flags().String("area", "", "Area slug; pass an empty value to clear")
+	ticketUpdateCmd.Flags().String("epic", "", "Move the ticket to this epic slug (requires --revision)")
 	ticketUpdateCmd.Flags().String("type", "", "Ticket type")
 	ticketUpdateCmd.Flags().String("status", "", "Ticket status")
 	ticketUpdateCmd.Flags().String("reason", "", "Cancellation reason")
@@ -59,10 +59,14 @@ var ticketNoteCmd = &cobra.Command{
 
 var ticketCreateCmd = &cobra.Command{
 	Use:   "create <title>",
-	Short: "Create a ticket",
-	Args:  cobra.ExactArgs(1),
+	Short: "Create a ticket in an epic",
+	Long: `Create a ticket. --epic is required and must name an open epic of the
+project; use "karya epic list" to see them. Use "misc" only for small work that
+belongs to no larger effort.`,
+	Example: `  karya ticket create "Repair replay ordering" --epic sync-engine --type bug --priority high`,
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		input := service.TicketCreateInput{ProjectKey: flagString(cmd, "project"), AreaSlug: flagString(cmd, "area"), ParentKey: flagString(cmd, "parent"), Title: args[0], Description: flagString(cmd, "description"), Type: domain.TicketType(flagString(cmd, "type")), Priority: domain.Priority(flagString(cmd, "priority"))}
+		input := service.TicketCreateInput{ProjectKey: flagString(cmd, "project"), EpicSlug: flagString(cmd, "epic"), ParentKey: flagString(cmd, "parent"), Title: args[0], Description: flagString(cmd, "description"), Type: domain.TicketType(flagString(cmd, "type")), Priority: domain.Priority(flagString(cmd, "priority"))}
 		svc, err := serviceFor(cmd)
 		if err != nil {
 			return err
@@ -83,7 +87,7 @@ var ticketListCmd = &cobra.Command{
 	Short: "List tickets",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		input := service.TicketListInput{ProjectKey: flagString(cmd, "project"), AreaSlug: flagString(cmd, "area"), ParentKey: flagString(cmd, "parent"), Status: flagString(cmd, "status"), Type: flagString(cmd, "type"), Priority: flagString(cmd, "priority"), Search: flagString(cmd, "search")}
+		input := service.TicketListInput{ProjectKey: flagString(cmd, "project"), EpicSlug: flagString(cmd, "epic"), ParentKey: flagString(cmd, "parent"), Status: flagString(cmd, "status"), Type: flagString(cmd, "type"), Priority: flagString(cmd, "priority"), Search: flagString(cmd, "search")}
 		if cmd.Flags().Changed("flagged") {
 			flagged, err := cmd.Flags().GetBool("flagged")
 			if err != nil {
@@ -101,17 +105,13 @@ var ticketListCmd = &cobra.Command{
 		}
 		return writeResource(cmd, tickets, func() error {
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "KEY\tTITLE\tSTATUS\tPRIORITY\tAREA ID\tPARENT\tFLAGGED\tREVISION")
+			fmt.Fprintln(w, "KEY\tTITLE\tSTATUS\tPRIORITY\tEPIC ID\tPARENT\tFLAGGED\tREVISION")
 			for _, ticket := range tickets {
-				areaID := ""
-				if ticket.AreaID != nil {
-					areaID = fmt.Sprint(*ticket.AreaID)
-				}
 				parent := ""
 				if ticket.ParentKey != nil {
 					parent = *ticket.ParentKey
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%d\n", ticket.Key, ticket.Title, ticket.Status, ticket.Priority, areaID, parent, ticket.Flagged, ticket.Revision)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%t\t%d\n", ticket.Key, ticket.Title, ticket.Status, ticket.Priority, ticket.EpicID, parent, ticket.Flagged, ticket.Revision)
 			}
 			return w.Flush()
 		})
@@ -149,7 +149,11 @@ var ticketGetCmd = &cobra.Command{
 var ticketUpdateCmd = &cobra.Command{
 	Use:   "update <key>",
 	Short: "Update a ticket",
-	Args:  cobra.ExactArgs(1),
+	Long: `Change a ticket. Only the flags you pass change. Pass the revision from your
+latest read with --revision; a stale revision is a conflict. --epic moves the
+ticket to another open epic. Tickets cannot be reopened inside a done epic.`,
+	Example: `  karya ticket update KARYA-42 --epic client --revision 4`,
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := service.TicketUpdateInput{ProjectKey: flagString(cmd, "project"), Key: args[0]}
 		if cmd.Flags().Changed("title") {
@@ -160,9 +164,9 @@ var ticketUpdateCmd = &cobra.Command{
 			value := flagString(cmd, "description")
 			input.Description = &value
 		}
-		if cmd.Flags().Changed("area") {
-			value := flagString(cmd, "area")
-			input.AreaSlug = &value
+		if cmd.Flags().Changed("epic") {
+			value := flagString(cmd, "epic")
+			input.EpicSlug = &value
 		}
 		if cmd.Flags().Changed("type") {
 			value := domain.TicketType(flagString(cmd, "type"))

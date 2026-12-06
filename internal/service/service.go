@@ -90,49 +90,98 @@ func (s *Service) ResolveProject(ctx context.Context, path string) (domain.Proje
 	return domain.ProjectContext{}, ErrNoProjectContext
 }
 
-func (s *Service) CreateArea(ctx context.Context, projectKey, name, slug string) (domain.Area, error) {
+// ErrEpicRequired is returned when a ticket is created without an epic. Its
+// message is wrapped with the project's open epic slugs.
+var ErrEpicRequired = errors.New("epic is required")
+
+// CreateEpic adds an open epic to a project. The slug defaults to one derived
+// from the name; the misc slug is reserved (sqlite.ErrEpicReserved).
+func (s *Service) CreateEpic(ctx context.Context, projectKey, name, slug, description string) (domain.Epic, error) {
 	project, err := s.GetProject(ctx, projectKey)
 	if err != nil {
-		return domain.Area{}, err
+		return domain.Epic{}, err
 	}
 	if slug != "" {
 		slug, err = domain.Slugify(slug)
 		if err != nil {
-			return domain.Area{}, err
+			return domain.Epic{}, err
 		}
 	}
 
-	area := domain.Area{ProjectID: project.ID, Name: domain.NormalizeName(name), Slug: slug}
-	if err := area.Normalize(); err != nil {
-		return domain.Area{}, err
+	epic := domain.Epic{ProjectID: project.ID, Name: domain.NormalizeName(name), Slug: slug, Description: description, Status: domain.EpicStatusOpen}
+	if err := epic.Normalize(); err != nil {
+		return domain.Epic{}, err
 	}
-	if err := area.Validate(); err != nil {
-		return domain.Area{}, err
+	if err := epic.Validate(); err != nil {
+		return domain.Epic{}, err
 	}
-	return s.store.CreateArea(ctx, area)
+	return s.store.CreateEpic(ctx, epic)
 }
 
-func (s *Service) ListAreas(ctx context.Context, projectKey string) ([]domain.Area, error) {
+// ListEpics returns a project's epics ordered by slug, each with progress.
+func (s *Service) ListEpics(ctx context.Context, projectKey string) ([]domain.Epic, error) {
 	project, err := s.GetProject(ctx, projectKey)
 	if err != nil {
 		return nil, err
 	}
-	return s.store.ListAreas(ctx, project.ID)
+	return s.store.ListEpics(ctx, project.ID)
 }
 
-func (s *Service) GetArea(ctx context.Context, projectKey, slug string) (domain.Area, error) {
+// GetEpic returns one epic with progress.
+func (s *Service) GetEpic(ctx context.Context, projectKey, slug string) (domain.Epic, error) {
 	project, err := s.GetProject(ctx, projectKey)
 	if err != nil {
-		return domain.Area{}, err
+		return domain.Epic{}, err
 	}
 	slug, err = normalizeSlug(slug)
 	if err != nil {
-		return domain.Area{}, err
+		return domain.Epic{}, err
 	}
-	return s.store.GetArea(ctx, project.ID, slug)
+	return s.store.GetEpic(ctx, project.ID, slug)
 }
 
-func (s *Service) DeleteArea(ctx context.Context, projectKey, slug string) error {
+// EpicUpdateInput lists the epic fields UpdateEpic may change. At least one
+// must be set. Status may be open or done.
+type EpicUpdateInput struct {
+	ProjectKey, Slug string
+	Name             *string
+	Description      *string
+	Status           *domain.EpicStatus
+}
+
+// UpdateEpic changes an epic's name, description or status (no revision).
+func (s *Service) UpdateEpic(ctx context.Context, input EpicUpdateInput) (domain.Epic, error) {
+	project, err := s.GetProject(ctx, input.ProjectKey)
+	if err != nil {
+		return domain.Epic{}, err
+	}
+	if input.Name == nil && input.Description == nil && input.Status == nil {
+		return domain.Epic{}, errors.New("epic update requires at least one of name, description or status")
+	}
+	slug, err := normalizeSlug(input.Slug)
+	if err != nil {
+		return domain.Epic{}, err
+	}
+	update := sqlite.EpicUpdate{Description: input.Description}
+	if input.Name != nil {
+		name := domain.NormalizeName(*input.Name)
+		if name == "" {
+			return domain.Epic{}, errors.New("epic name is required")
+		}
+		update.Name = &name
+	}
+	if input.Status != nil {
+		status := domain.EpicStatus(strings.ToLower(strings.TrimSpace(string(*input.Status))))
+		if !status.Valid() {
+			return domain.Epic{}, fmt.Errorf("invalid epic status %q", status)
+		}
+		update.Status = &status
+	}
+	return s.store.UpdateEpic(ctx, project.ID, slug, update)
+}
+
+// DeleteEpic removes an epic that has no tickets; misc cannot be deleted.
+func (s *Service) DeleteEpic(ctx context.Context, projectKey, slug string) error {
 	project, err := s.GetProject(ctx, projectKey)
 	if err != nil {
 		return err
@@ -141,11 +190,26 @@ func (s *Service) DeleteArea(ctx context.Context, projectKey, slug string) error
 	if err != nil {
 		return err
 	}
-	return s.store.DeleteArea(ctx, project.ID, slug)
+	return s.store.DeleteEpic(ctx, project.ID, slug)
+}
+
+// openEpicSlugs lists the slugs of a project's open epics, for error messages.
+func (s *Service) openEpicSlugs(ctx context.Context, projectID int64) string {
+	epics, err := s.store.ListEpics(ctx, projectID)
+	if err != nil {
+		return ""
+	}
+	slugs := make([]string, 0, len(epics))
+	for _, epic := range epics {
+		if epic.Status == domain.EpicStatusOpen {
+			slugs = append(slugs, epic.Slug)
+		}
+	}
+	return strings.Join(slugs, ", ")
 }
 
 type TicketCreateInput struct {
-	ProjectKey, AreaSlug, ParentKey, Title, Description string
+	ProjectKey, EpicSlug, ParentKey, Title, Description string
 	Type                                                domain.TicketType
 	Priority                                            domain.Priority
 }
@@ -168,17 +232,16 @@ func (s *Service) CreateTicket(ctx context.Context, input TicketCreateInput) (do
 		return domain.Ticket{}, err
 	}
 
-	var areaID *int64
-	if input.AreaSlug != "" {
-		slug, err := normalizeSlug(input.AreaSlug)
-		if err != nil {
-			return domain.Ticket{}, err
-		}
-		area, err := s.store.GetArea(ctx, project.ID, slug)
-		if err != nil {
-			return domain.Ticket{}, err
-		}
-		areaID = &area.ID
+	if strings.TrimSpace(input.EpicSlug) == "" {
+		return domain.Ticket{}, fmt.Errorf("%w: pass one of the project's open epics (%s)", ErrEpicRequired, s.openEpicSlugs(ctx, project.ID))
+	}
+	slug, err := normalizeSlug(input.EpicSlug)
+	if err != nil {
+		return domain.Ticket{}, err
+	}
+	epic, err := s.store.GetEpic(ctx, project.ID, slug)
+	if err != nil {
+		return domain.Ticket{}, err
 	}
 	var parentID *int64
 	if strings.TrimSpace(input.ParentKey) != "" {
@@ -188,11 +251,11 @@ func (s *Service) CreateTicket(ctx context.Context, input TicketCreateInput) (do
 		}
 		parentID = &parent.ID
 	}
-	return s.store.CreateTicket(ctx, project, areaID, parentID, domain.NormalizeName(input.Title), input.Description, ticketType, priority)
+	return s.store.CreateTicket(ctx, project, epic.ID, parentID, domain.NormalizeName(input.Title), input.Description, ticketType, priority)
 }
 
 type TicketListInput struct {
-	ProjectKey, AreaSlug, ParentKey, Status, Type, Priority, Search string
+	ProjectKey, EpicSlug, ParentKey, Status, Type, Priority, Search string
 	Flagged                                                         *bool
 }
 
@@ -217,8 +280,8 @@ func (s *Service) ListTickets(ctx context.Context, input TicketListInput) ([]dom
 	if filter.Priority != "" && !filter.Priority.Valid() {
 		return nil, fmt.Errorf("invalid ticket priority %q", filter.Priority)
 	}
-	if input.AreaSlug != "" {
-		filter.AreaSlug, err = normalizeSlug(input.AreaSlug)
+	if input.EpicSlug != "" {
+		filter.EpicSlug, err = normalizeSlug(input.EpicSlug)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +311,7 @@ func (s *Service) DeleteTicket(ctx context.Context, projectKey, key string) erro
 type TicketUpdateInput struct {
 	ProjectKey, Key    string
 	Title, Description *string
-	AreaSlug           *string
+	EpicSlug           *string
 	Type               *domain.TicketType
 	Status             *domain.Status
 	Reason             *string
@@ -262,14 +325,14 @@ func (s *Service) UpdateTicket(ctx context.Context, input TicketUpdateInput) (do
 	if err != nil {
 		return domain.Ticket{}, err
 	}
-	if input.Title == nil && input.Description == nil && input.AreaSlug == nil && input.Type == nil && input.Status == nil && input.Reason == nil && input.Priority == nil && input.Flagged == nil {
+	if input.Title == nil && input.Description == nil && input.EpicSlug == nil && input.Type == nil && input.Status == nil && input.Reason == nil && input.Priority == nil && input.Flagged == nil {
 		return domain.Ticket{}, errors.New("ticket update requires at least one mutable field")
 	}
 	if input.Revision != nil && *input.Revision < 1 {
 		return domain.Ticket{}, errors.New("ticket revision must be positive")
 	}
-	if input.AreaSlug != nil && input.Revision == nil {
-		return domain.Ticket{}, errors.New("ticket revision is required when moving an Area")
+	if input.EpicSlug != nil && input.Revision == nil {
+		return domain.Ticket{}, errors.New("ticket revision is required when moving an epic")
 	}
 
 	ticket, err := s.store.GetTicket(ctx, project.ID, normalizeTicketKey(input.Key))
@@ -285,20 +348,19 @@ func (s *Service) UpdateTicket(ctx context.Context, input TicketUpdateInput) (do
 	if input.Description != nil {
 		ticket.Description = *input.Description
 	}
-	if input.AreaSlug != nil {
-		if strings.TrimSpace(*input.AreaSlug) == "" {
-			ticket.AreaID = nil
-		} else {
-			slug, err := normalizeSlug(*input.AreaSlug)
-			if err != nil {
-				return domain.Ticket{}, err
-			}
-			area, err := s.store.GetArea(ctx, project.ID, slug)
-			if err != nil {
-				return domain.Ticket{}, err
-			}
-			ticket.AreaID = &area.ID
+	if input.EpicSlug != nil {
+		if strings.TrimSpace(*input.EpicSlug) == "" {
+			return domain.Ticket{}, fmt.Errorf("%w: a ticket cannot be left without an epic; pass one of the project's open epics (%s)", ErrEpicRequired, s.openEpicSlugs(ctx, project.ID))
 		}
+		slug, err := normalizeSlug(*input.EpicSlug)
+		if err != nil {
+			return domain.Ticket{}, err
+		}
+		epic, err := s.store.GetEpic(ctx, project.ID, slug)
+		if err != nil {
+			return domain.Ticket{}, err
+		}
+		ticket.EpicID = epic.ID
 	}
 	if input.Type != nil {
 		ticket.Type = normalizeTicketType(*input.Type)
