@@ -49,7 +49,7 @@ func TestPatchTicketStatus(t *testing.T) {
 	if _, err := svc.CreateProject(ctx, "APP", "Application"); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", Title: "Move me"})
+	ticket, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Move me"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestPatchTicketRejects(t *testing.T) {
 	if _, err := svc.CreateProject(ctx, "APP", "Application"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", Title: "Stay put"}); err != nil {
+	if _, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Stay put"}); err != nil {
 		t.Fatal(err)
 	}
 	good := `{"revision":1,"status":"done"}`

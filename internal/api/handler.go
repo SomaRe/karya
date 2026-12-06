@@ -80,7 +80,7 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) projectRoute(w http.ResponseWriter, r *http.Request, route string) {
 	key, suffix, hasSuffix := strings.Cut(route, "/")
-	if key == "" || strings.Contains(suffix, "/") || (hasSuffix && suffix != "areas") {
+	if key == "" || strings.Contains(suffix, "/") || (hasSuffix && suffix != "epics") {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 		return
 	}
@@ -88,13 +88,13 @@ func (h *Handler) projectRoute(w http.ResponseWriter, r *http.Request, route str
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if suffix == "areas" {
-		areas, err := h.svc.ListAreas(r.Context(), key)
+	if suffix == "epics" {
+		epics, err := h.svc.ListEpics(r.Context(), key)
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, areas)
+		writeJSON(w, http.StatusOK, epics)
 		return
 	}
 	project, err := h.svc.GetProject(r.Context(), key)
@@ -155,7 +155,7 @@ func ticketListInput(r *http.Request) (service.TicketListInput, error) {
 	q := r.URL.Query()
 	input := service.TicketListInput{
 		ProjectKey: q.Get("project"),
-		AreaSlug:   q.Get("area"),
+		EpicSlug:   q.Get("epic"),
 		ParentKey:  q.Get("parent"),
 		Status:     q.Get("status"),
 		Type:       q.Get("type"),
@@ -165,8 +165,8 @@ func ticketListInput(r *http.Request) (service.TicketListInput, error) {
 	if err := validateProjectKey(input.ProjectKey); err != nil {
 		return service.TicketListInput{}, err
 	}
-	if input.AreaSlug != "" {
-		if _, err := domain.Slugify(input.AreaSlug); err != nil {
+	if input.EpicSlug != "" {
+		if _, err := domain.Slugify(input.EpicSlug); err != nil {
 			return service.TicketListInput{}, err
 		}
 	}

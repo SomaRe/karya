@@ -111,33 +111,74 @@ func TestTicketLifecycleAndRevisionConflict(t *testing.T) {
 	if msg := call(t, session, "create_project", map[string]any{"key": "app", "name": "App"}, nil); msg != "" {
 		t.Fatal(msg)
 	}
-	if msg := call(t, session, "create_area", map[string]any{"project": "APP", "name": "Backend"}, nil); msg != "" {
+	if msg := call(t, session, "create_epic", map[string]any{"project": "APP", "name": "Backend"}, nil); msg != "" {
 		t.Fatal(msg)
 	}
 	var created struct {
 		Key      string `json:"key"`
 		Revision int64  `json:"revision"`
 	}
-	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Add MCP", "area": "backend", "priority": "high"}, &created); msg != "" {
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Add MCP", "epic": "backend", "priority": "high"}, &created); msg != "" {
 		t.Fatal(msg)
 	}
 	if created.Key != "APP-1" || created.Revision != 1 {
 		t.Fatalf("created = %+v", created)
 	}
 
+	// The epic is required, and the failure names the project's epics.
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "No epic"}, nil); !strings.Contains(msg, "epic") {
+		t.Fatalf("missing epic error = %q", msg)
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Blank epic", "epic": ""}, nil); !strings.Contains(msg, "backend, misc") {
+		t.Fatalf("blank epic error = %q", msg)
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Bad epic", "epic": "nope"}, nil); !strings.Contains(msg, "not found") {
+		t.Fatalf("unknown epic error = %q", msg)
+	}
+	if msg := call(t, session, "create_epic", map[string]any{"project": "APP", "name": "Misc"}, nil); !strings.Contains(msg, "reserved") {
+		t.Fatalf("create misc epic error = %q", msg)
+	}
+	var epics []struct {
+		Slug     string `json:"slug"`
+		Status   string `json:"status"`
+		Progress struct {
+			Total int `json:"total"`
+			Open  int `json:"open"`
+		} `json:"progress"`
+	}
+	if msg := call(t, session, "list_epics", map[string]any{"project": "APP"}, &epics); msg != "" {
+		t.Fatal(msg)
+	}
+	if len(epics) != 2 || epics[0].Slug != "backend" || epics[0].Status != "open" || epics[0].Progress.Total != 1 || epics[0].Progress.Open != 1 || epics[1].Slug != "misc" {
+		t.Fatalf("list_epics = %+v", epics)
+	}
+	var moved struct {
+		EpicID int64 `json:"epic_id"`
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 1, "epic": "misc"}, &moved); msg != "" || moved.EpicID == 0 {
+		t.Fatalf("move epic: %q %+v", msg, moved)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 2, "epic": ""}, nil); !strings.Contains(msg, "epic") {
+		t.Fatalf("clearing epic error = %q", msg)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 2, "epic": "backend"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+	created.Revision = 3
+
 	// The project defaults to the ticket key's prefix.
 	var updated struct {
 		Status   string `json:"status"`
 		Revision int64  `json:"revision"`
 	}
-	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 1, "status": "in-progress"}, &updated); msg != "" {
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 3, "status": "in-progress"}, &updated); msg != "" {
 		t.Fatal(msg)
 	}
-	if updated.Status != "in-progress" || updated.Revision != 2 {
+	if updated.Status != "in-progress" || updated.Revision != 4 {
 		t.Fatalf("updated = %+v", updated)
 	}
 
-	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 1, "status": "done"}, nil); !strings.Contains(strings.ToLower(msg), "conflict") {
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 3, "status": "done"}, nil); !strings.Contains(strings.ToLower(msg), "conflict") {
 		t.Fatalf("stale revision error = %q, want a conflict", msg)
 	}
 	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "status": "done"}, nil); !strings.Contains(msg, "revision") {

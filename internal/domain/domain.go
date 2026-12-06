@@ -95,47 +95,93 @@ func (p Project) Validate() error {
 	return nil
 }
 
-type Area struct {
-	ID        int64  `json:"id"`
-	ProjectID int64  `json:"project_id"`
-	Name      string `json:"name"`
-	Slug      string `json:"slug"`
+// MiscEpicSlug is the slug of the built-in epic every project has. It is
+// created with the project and cannot be deleted, renamed or marked done.
+const (
+	MiscEpicSlug = "misc"
+	MiscEpicName = "Misc"
+)
+
+// EpicStatus is the lifecycle state of an epic.
+type EpicStatus string
+
+const (
+	EpicStatusOpen EpicStatus = "open"
+	EpicStatusDone EpicStatus = "done"
+)
+
+func (s EpicStatus) Valid() bool {
+	return s == EpicStatusOpen || s == EpicStatusDone
 }
 
-// Normalize canonicalizes an area's name and slug. A missing slug is derived
-// from the name; a supplied slug is normalized as an ASCII slug.
-func (a *Area) Normalize() error {
-	a.Name = NormalizeName(a.Name)
+// EpicProgress counts an epic's tickets. Open is backlog + in-progress +
+// review. Total = Open + Done + Cancelled.
+type EpicProgress struct {
+	Total     int64 `json:"total"`
+	Done      int64 `json:"done"`
+	Cancelled int64 `json:"cancelled"`
+	Open      int64 `json:"open"`
+}
 
-	source := a.Slug
+// Epic is a finite piece of related work in one project. Every ticket belongs
+// to exactly one epic.
+type Epic struct {
+	ID          int64        `json:"id"`
+	ProjectID   int64        `json:"project_id"`
+	Name        string       `json:"name"`
+	Slug        string       `json:"slug"`
+	Description string       `json:"description"`
+	Status      EpicStatus   `json:"status"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
+	Progress    EpicProgress `json:"progress"`
+}
+
+// IsMisc reports whether the epic is the project's built-in misc epic.
+func (e Epic) IsMisc() bool { return e.Slug == MiscEpicSlug }
+
+// Normalize canonicalizes an epic's name, slug and status. A missing slug is
+// derived from the name; a supplied slug is normalized as an ASCII slug. A
+// missing status means open. The description is free-form and kept as is.
+func (e *Epic) Normalize() error {
+	e.Name = NormalizeName(e.Name)
+
+	source := e.Slug
 	if source == "" {
-		source = a.Name
+		source = e.Name
 	}
 
 	slug, err := Slugify(source)
 	if err != nil {
 		return err
 	}
-	a.Slug = slug
+	e.Slug = slug
+	e.Status = EpicStatus(strings.ToLower(strings.TrimSpace(string(e.Status))))
+	if e.Status == "" {
+		e.Status = EpicStatusOpen
+	}
 	return nil
 }
 
-func (a Area) Validate() error {
-	if a.ID < 0 {
-		return errors.New("area ID must not be negative")
+func (e Epic) Validate() error {
+	if e.ID < 0 {
+		return errors.New("epic ID must not be negative")
 	}
-	if a.ProjectID <= 0 {
-		return errors.New("area project ID must be positive")
+	if e.ProjectID <= 0 {
+		return errors.New("epic project ID must be positive")
 	}
-	if NormalizeName(a.Name) == "" {
-		return errors.New("area name is required")
+	if NormalizeName(e.Name) == "" {
+		return errors.New("epic name is required")
 	}
-	if a.Slug == "" {
-		return errors.New("area slug is required")
+	if e.Slug == "" {
+		return errors.New("epic slug is required")
 	}
-	canonical, err := Slugify(a.Slug)
-	if err != nil || canonical != a.Slug {
-		return errors.New("area slug must be a canonical ASCII slug")
+	canonical, err := Slugify(e.Slug)
+	if err != nil || canonical != e.Slug {
+		return errors.New("epic slug must be a canonical ASCII slug")
+	}
+	if !e.Status.Valid() {
+		return fmt.Errorf("invalid epic status %q", e.Status)
 	}
 	return nil
 }
@@ -143,7 +189,7 @@ func (a Area) Validate() error {
 type Ticket struct {
 	ID                 int64      `json:"id"`
 	ProjectID          int64      `json:"project_id"`
-	AreaID             *int64     `json:"area_id"`
+	EpicID             int64      `json:"epic_id"`
 	ParentID           *int64     `json:"-"`
 	ParentKey          *string    `json:"parent_key"`
 	Number             int64      `json:"number"`
@@ -185,8 +231,8 @@ func (t Ticket) Validate() error {
 	if t.ProjectID <= 0 {
 		return errors.New("ticket project ID must be positive")
 	}
-	if t.AreaID != nil && *t.AreaID <= 0 {
-		return errors.New("ticket area ID must be positive")
+	if t.EpicID <= 0 {
+		return errors.New("ticket epic ID must be positive")
 	}
 	if t.ParentID != nil && *t.ParentID <= 0 {
 		return errors.New("ticket parent ID must be positive")

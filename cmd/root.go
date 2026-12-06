@@ -21,8 +21,8 @@ var (
 
 var rootCmd = &cobra.Command{
 	Use:           "karya",
-	Short:         "A SQLite-backed tracker for projects, areas, and tickets",
-	Long:          "A SQLite-backed tracker for projects, areas, and tickets.\n\nProject-scoped commands use the nearest working-directory context unless --project overrides it.",
+	Short:         "A SQLite-backed tracker for projects, epics, and tickets",
+	Long:          "A SQLite-backed tracker for projects, epics, and tickets.\n\nProject-scoped commands use the nearest working-directory context unless --project overrides it.",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {

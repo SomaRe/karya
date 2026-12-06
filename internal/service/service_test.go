@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/somare/karya/internal/domain"
@@ -83,7 +84,7 @@ func TestProjectContextSelectionResolutionAndCanonicalization(t *testing.T) {
 	}
 }
 
-func TestProjectAndAreaKeyAndSlugOperations(t *testing.T) {
+func TestProjectAndEpicKeyAndSlugOperations(t *testing.T) {
 	service := testService(t)
 	ctx := context.Background()
 
@@ -94,69 +95,69 @@ func TestProjectAndAreaKeyAndSlugOperations(t *testing.T) {
 	if project.Key != "APP" || project.Name != "Application" {
 		t.Fatalf("CreateProject() = %+v", project)
 	}
-	area, err := service.CreateArea(ctx, "app", " API Platform ", " API / V2 ")
+	epic, err := service.CreateEpic(ctx, "app", " API Platform ", " API / V2 ", "Goal")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if area.Slug != "api-v2" {
-		t.Fatalf("CreateArea() slug = %q", area.Slug)
+	if epic.Slug != "api-v2" {
+		t.Fatalf("CreateEpic() slug = %q", epic.Slug)
 	}
-	derived, err := service.CreateArea(ctx, "APP", " Mobile Apps ", "")
+	derived, err := service.CreateEpic(ctx, "APP", " Mobile Apps ", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if derived.Slug != "mobile-apps" {
 		t.Fatalf("derived slug = %q", derived.Slug)
 	}
-	got, err := service.GetArea(ctx, " APP ", "API / V2")
-	if err != nil || got.ID != area.ID {
-		t.Fatalf("GetArea() = %+v, %v", got, err)
+	got, err := service.GetEpic(ctx, " APP ", "API / V2")
+	if err != nil || got.ID != epic.ID || got.Description != "Goal" {
+		t.Fatalf("GetEpic() = %+v, %v", got, err)
 	}
-	areas, err := service.ListAreas(ctx, "app")
-	if err != nil || len(areas) != 2 {
-		t.Fatalf("ListAreas() = %+v, %v", areas, err)
+	epics, err := service.ListEpics(ctx, "app")
+	if err != nil || len(epics) != 3 {
+		t.Fatalf("ListEpics() = %+v, %v", epics, err)
 	}
 	if _, err := service.GetProject(ctx, "BAD-KEY"); err == nil {
 		t.Fatal("GetProject accepted an invalid key")
 	}
-	if err := service.DeleteArea(ctx, "app", "mobile apps"); err != nil {
+	if err := service.DeleteEpic(ctx, "app", "mobile apps"); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestCreateTicketDefaultsAreaAndProjectScoping(t *testing.T) {
+func TestCreateTicketDefaultsAndProjectScoping(t *testing.T) {
 	service := testService(t)
 	ctx := context.Background()
 	createProject(t, service, "APP")
 	createProject(t, service, "OTHER")
-	area, err := service.CreateArea(ctx, "APP", "API", "")
+	epic, err := service.CreateEpic(ctx, "APP", "API", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	defaulted, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: " app ", Title: " Default ticket "})
+	defaulted, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: " app ", EpicSlug: "misc", Title: " Default ticket "})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if defaulted.Type != domain.TicketTypeTask || defaulted.Priority != domain.PriorityMedium || defaulted.AreaID != nil {
+	if defaulted.Type != domain.TicketTypeTask || defaulted.Priority != domain.PriorityMedium || defaulted.EpicID == 0 {
 		t.Fatalf("default ticket = %+v", defaulted)
 	}
 	assigned, err := service.CreateTicket(ctx, TicketCreateInput{
-		ProjectKey: "APP", AreaSlug: " API ", Title: "Assigned", Type: " BUG ", Priority: " HIGH ",
+		ProjectKey: "APP", EpicSlug: " API ", Title: "Assigned", Type: " BUG ", Priority: " HIGH ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if assigned.AreaID == nil || *assigned.AreaID != area.ID || assigned.Type != domain.TicketTypeBug || assigned.Priority != domain.PriorityHigh {
+	if assigned.EpicID != epic.ID || assigned.Type != domain.TicketTypeBug || assigned.Priority != domain.PriorityHigh {
 		t.Fatalf("assigned ticket = %+v", assigned)
 	}
-	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", AreaSlug: "missing", Title: "No area"}); !errors.Is(err, sqlite.ErrNotFound) {
-		t.Fatalf("missing area error = %v, want ErrNotFound", err)
+	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "missing", Title: "No epic"}); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Fatalf("missing epic error = %v, want ErrNotFound", err)
 	}
 	if _, err := service.GetTicket(ctx, "OTHER", assigned.Key); !errors.Is(err, sqlite.ErrNotFound) {
 		t.Fatalf("cross-project ticket error = %v, want ErrNotFound", err)
 	}
-	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", Title: "Bad", Type: "feature"}); err == nil {
+	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Bad", Type: "feature"}); err == nil {
 		t.Fatal("CreateTicket accepted an invalid type")
 	}
 }
@@ -165,14 +166,14 @@ func TestListTicketsValidatesAndNormalizesFilters(t *testing.T) {
 	service := testService(t)
 	ctx := context.Background()
 	createProject(t, service, "APP")
-	if _, err := service.CreateArea(ctx, "APP", "API", ""); err != nil {
+	if _, err := service.CreateEpic(ctx, "APP", "API", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", AreaSlug: "api", Title: "Search API", Type: "bug", Priority: "high"}); err != nil {
+	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "api", Title: "Search API", Type: "bug", Priority: "high"}); err != nil {
 		t.Fatal(err)
 	}
 	flagged := false
-	tickets, err := service.ListTickets(ctx, TicketListInput{ProjectKey: " app ", AreaSlug: " API ", Type: " BUG ", Priority: " HIGH ", Status: " BACKLOG ", Search: "  search  ", Flagged: &flagged})
+	tickets, err := service.ListTickets(ctx, TicketListInput{ProjectKey: " app ", EpicSlug: " API ", Type: " BUG ", Priority: " HIGH ", Status: " BACKLOG ", Search: "  search  ", Flagged: &flagged})
 	if err != nil || len(tickets) != 1 {
 		t.Fatalf("ListTickets() = %+v, %v", tickets, err)
 	}
@@ -191,7 +192,7 @@ func TestUpdateTicketPartialPatchAndRevision(t *testing.T) {
 	service := testService(t)
 	ctx := context.Background()
 	createProject(t, service, "APP")
-	ticket, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", Title: "Original", Description: "Keep me"})
+	ticket, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Original", Description: "Keep me"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,22 +226,22 @@ func TestUpdateTicketPartialPatchAndRevision(t *testing.T) {
 	}
 }
 
-func TestTicketEvolutionParentNotesCancellationAndAreaMove(t *testing.T) {
+func TestTicketEvolutionParentNotesCancellationAndEpicMove(t *testing.T) {
 	service := testService(t)
 	ctx := context.Background()
 	createProject(t, service, "APP")
-	if _, err := service.CreateArea(ctx, "APP", "First", ""); err != nil {
+	if _, err := service.CreateEpic(ctx, "APP", "First", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	second, err := service.CreateArea(ctx, "APP", "Second", "")
+	second, err := service.CreateEpic(ctx, "APP", "Second", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", AreaSlug: "first", Title: "Broad work"})
+	parent, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "first", Title: "Broad work"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", AreaSlug: "first", ParentKey: parent.Key, Title: "Split work"})
+	child, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "first", ParentKey: parent.Key, Title: "Split work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,12 +259,12 @@ func TestTicketEvolutionParentNotesCancellationAndAreaMove(t *testing.T) {
 	}
 	cancelled := domain.StatusCancelled
 	reason := "No longer useful"
-	area := second.Slug
-	updated, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: child.Key, AreaSlug: &area, Status: &cancelled, Reason: &reason, Revision: &child.Revision})
+	epic := second.Slug
+	updated, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: child.Key, EpicSlug: &epic, Status: &cancelled, Reason: &reason, Revision: &child.Revision})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.AreaID == nil || *updated.AreaID != second.ID || updated.CancellationReason == nil || *updated.CancellationReason != reason {
+	if updated.EpicID != second.ID || updated.CancellationReason == nil || *updated.CancellationReason != reason {
 		t.Fatalf("updated = %+v", updated)
 	}
 	notes, err := service.ListTicketNotes(ctx, "APP", child.Key)
@@ -279,7 +280,7 @@ func TestTicketEvolutionParentNotesCancellationAndAreaMove(t *testing.T) {
 	if err != nil || reopened.CancellationReason != nil {
 		t.Fatalf("reopened = %+v, %v", reopened, err)
 	}
-	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", Title: "Old type", Type: "scope"}); err == nil {
+	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Old type", Type: "scope"}); err == nil {
 		t.Fatal("scope ticket creation succeeded")
 	}
 }
@@ -305,4 +306,128 @@ func createProject(t *testing.T, service *Service, key string) domain.Project {
 		t.Fatal(err)
 	}
 	return project
+}
+
+func TestCreateTicketRequiresOpenEpic(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	createProject(t, service, "APP")
+	if _, err := service.CreateEpic(ctx, "APP", "Feature", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"", "  "} {
+		_, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: slug, Title: "No epic"})
+		if !errors.Is(err, ErrEpicRequired) || !strings.Contains(err.Error(), "feature, misc") {
+			t.Fatalf("missing epic error = %v", err)
+		}
+	}
+	done := domain.EpicStatusDone
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature", Status: &done}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "feature", Title: "Late"}); !errors.Is(err, sqlite.ErrEpicDone) {
+		t.Fatalf("create in done epic error = %v", err)
+	}
+	// A done epic is not offered in the hint.
+	_, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", Title: "No epic"})
+	if err == nil || strings.Contains(err.Error(), "feature") {
+		t.Fatalf("hint lists a done epic: %v", err)
+	}
+}
+
+func TestUpdateTicketEpicRules(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	createProject(t, service, "APP")
+	if _, err := service.CreateEpic(ctx, "APP", "Feature", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "misc", Title: "Move me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := "feature"
+	if _, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, EpicSlug: &feature}); err == nil {
+		t.Fatal("epic move without revision succeeded")
+	}
+	empty := " "
+	if _, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, EpicSlug: &empty, Revision: &ticket.Revision}); !errors.Is(err, ErrEpicRequired) {
+		t.Fatalf("clearing the epic error = %v", err)
+	}
+	moved, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, EpicSlug: &feature, Revision: &ticket.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	epic, _ := service.GetEpic(ctx, "APP", "feature")
+	if moved.EpicID != epic.ID || epic.Progress.Total != 1 || epic.Progress.Open != 1 {
+		t.Fatalf("moved = %+v, epic = %+v", moved, epic)
+	}
+	missing := "nope"
+	if _, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, EpicSlug: &missing, Revision: &moved.Revision}); !errors.Is(err, sqlite.ErrNotFound) {
+		t.Fatalf("unknown epic error = %v", err)
+	}
+}
+
+func TestEpicLifecycleAndMiscProtections(t *testing.T) {
+	service := testService(t)
+	ctx := context.Background()
+	createProject(t, service, "APP")
+
+	for _, name := range []string{"Misc", "misc"} {
+		if _, err := service.CreateEpic(ctx, "APP", name, "", ""); !errors.Is(err, sqlite.ErrEpicReserved) {
+			t.Fatalf("create %q error = %v", name, err)
+		}
+	}
+	if err := service.DeleteEpic(ctx, "APP", "misc"); !errors.Is(err, sqlite.ErrEpicReserved) {
+		t.Fatalf("delete misc error = %v", err)
+	}
+	newName := "Renamed"
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "misc", Name: &newName}); !errors.Is(err, sqlite.ErrEpicReserved) {
+		t.Fatalf("rename misc error = %v", err)
+	}
+	done := domain.EpicStatusDone
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "misc", Status: &done}); !errors.Is(err, sqlite.ErrEpicReserved) {
+		t.Fatalf("done misc error = %v", err)
+	}
+	desc := "Small stuff"
+	if got, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "misc", Description: &desc}); err != nil || got.Description != desc {
+		t.Fatalf("misc description = %+v, %v", got, err)
+	}
+
+	if _, err := service.CreateEpic(ctx, "APP", "Feature", "", "Goal"); err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := service.CreateTicket(ctx, TicketCreateInput{ProjectKey: "APP", EpicSlug: "feature", Title: "Work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature", Status: &done}); !errors.Is(err, sqlite.ErrEpicOpenTickets) || !strings.Contains(err.Error(), "1 open ticket") {
+		t.Fatalf("done with open ticket error = %v", err)
+	}
+	if err := service.DeleteEpic(ctx, "APP", "feature"); !errors.Is(err, sqlite.ErrEpicHasTickets) {
+		t.Fatalf("delete non-empty epic error = %v", err)
+	}
+	finished := domain.StatusDone
+	if _, err := service.UpdateTicket(ctx, TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, Status: &finished}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature", Status: &done})
+	if err != nil || got.Status != domain.EpicStatusDone || got.Progress != (domain.EpicProgress{Total: 1, Done: 1}) {
+		t.Fatalf("mark done = %+v, %v", got, err)
+	}
+	open := domain.EpicStatus(" OPEN ")
+	if got, err = service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature", Status: &open}); err != nil || got.Status != domain.EpicStatusOpen {
+		t.Fatalf("reopen = %+v, %v", got, err)
+	}
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature"}); err == nil {
+		t.Fatal("empty epic update succeeded")
+	}
+	bad := domain.EpicStatus("closed")
+	if _, err := service.UpdateEpic(ctx, EpicUpdateInput{ProjectKey: "APP", Slug: "feature", Status: &bad}); err == nil {
+		t.Fatal("invalid epic status accepted")
+	}
+	list, err := service.ListEpics(ctx, "APP")
+	if err != nil || len(list) != 2 || list[0].Slug != "feature" || list[0].Progress.Done != 1 {
+		t.Fatalf("ListEpics = %+v, %v", list, err)
+	}
 }

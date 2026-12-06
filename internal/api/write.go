@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,8 +41,8 @@ func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
 	switch {
 	case parts[0] == "projects" && len(parts) == 1:
 		return http.MethodPost, h.createProject
-	case parts[0] == "projects" && len(parts) == 3 && parts[2] == "areas":
-		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.createArea(w, r, parts[1]) }
+	case parts[0] == "projects" && len(parts) == 3 && parts[2] == "epics":
+		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.createEpic(w, r, parts[1]) }
 	case parts[0] == "tickets" && len(parts) == 1:
 		return http.MethodPost, h.createTicket
 	case parts[0] == "tickets" && len(parts) == 2:
@@ -127,13 +128,13 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, project)
 }
 
-type areaCreate struct {
+type epicCreate struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 }
 
-func (h *Handler) createArea(w http.ResponseWriter, r *http.Request, projectKey string) {
-	var body areaCreate
+func (h *Handler) createEpic(w http.ResponseWriter, r *http.Request, projectKey string) {
+	var body epicCreate
 	if !decodeWrite(w, r, &body) {
 		return
 	}
@@ -143,7 +144,7 @@ func (h *Handler) createArea(w http.ResponseWriter, r *http.Request, projectKey 
 	}
 	name := domain.NormalizeName(body.Name)
 	if name == "" {
-		badRequest(w, "area name is required")
+		badRequest(w, "epic name is required")
 		return
 	}
 	source := strings.TrimSpace(body.Slug)
@@ -152,25 +153,25 @@ func (h *Handler) createArea(w http.ResponseWriter, r *http.Request, projectKey 
 	}
 	slug, err := domain.Slugify(source)
 	if err != nil {
-		badRequest(w, "area "+err.Error())
+		badRequest(w, "epic "+err.Error())
 		return
 	}
-	area, err := h.svc.CreateArea(r.Context(), projectKey, name, slug)
+	epic, err := h.svc.CreateEpic(r.Context(), projectKey, name, slug, "")
 	if errors.Is(err, sqlite.ErrAlreadyExists) {
-		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an area with slug %s already exists", slug))
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an epic with slug %s already exists", slug))
 		return
 	}
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, area)
+	writeJSON(w, http.StatusCreated, epic)
 }
 
 type ticketCreate struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
-	Area        string `json:"area"`
+	Epic        string `json:"epic"`
 	Type        string `json:"type"`
 	Priority    string `json:"priority"`
 	Parent      string `json:"parent"`
@@ -198,12 +199,14 @@ func (h *Handler) createTicket(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "invalid ticket priority")
 		return
 	}
-	area := strings.TrimSpace(body.Area)
-	if area != "" {
-		if _, err := domain.Slugify(area); err != nil {
-			badRequest(w, "area "+err.Error())
-			return
-		}
+	epic := strings.TrimSpace(body.Epic)
+	if epic == "" {
+		badRequest(w, "epic is required: "+openEpicHint(r.Context(), h.svc, projectKey))
+		return
+	}
+	if _, err := domain.Slugify(epic); err != nil {
+		badRequest(w, "epic "+err.Error())
+		return
 	}
 	parent := strings.TrimSpace(body.Parent)
 	if parent != "" {
@@ -214,7 +217,7 @@ func (h *Handler) createTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	ticket, err := h.svc.CreateTicket(r.Context(), service.TicketCreateInput{
 		ProjectKey:  projectKey,
-		AreaSlug:    area,
+		EpicSlug:    epic,
 		ParentKey:   parent,
 		Title:       body.Title,
 		Description: body.Description,
@@ -233,7 +236,7 @@ type ticketPatch struct {
 	Revision    *int64  `json:"revision"`
 	Title       *string `json:"title"`
 	Description *string `json:"description"`
-	Area        *string `json:"area"` // slug; "" clears it
+	Epic        *string `json:"epic"` // slug of the open epic to move to
 	Type        *string `json:"type"`
 	Priority    *string `json:"priority"`
 	Flagged     *bool   `json:"flagged"`
@@ -252,8 +255,8 @@ func (p ticketPatch) update() (service.TicketUpdateInput, error) {
 		value := strings.TrimSpace(*p.Reason)
 		reason = &value
 	}
-	if p.Title == nil && p.Description == nil && p.Area == nil && p.Type == nil && p.Priority == nil && p.Flagged == nil && p.Status == nil && reason == nil {
-		return input, errors.New("nothing to change; pass title, description, area, type, priority, flagged or status")
+	if p.Title == nil && p.Description == nil && p.Epic == nil && p.Type == nil && p.Priority == nil && p.Flagged == nil && p.Status == nil && reason == nil {
+		return input, errors.New("nothing to change; pass title, description, epic, type, priority, flagged or status")
 	}
 	if p.Title != nil {
 		if domain.NormalizeName(*p.Title) == "" {
@@ -261,13 +264,14 @@ func (p ticketPatch) update() (service.TicketUpdateInput, error) {
 		}
 		input.Title = p.Title
 	}
-	if p.Area != nil {
-		if strings.TrimSpace(*p.Area) != "" {
-			if _, err := domain.Slugify(*p.Area); err != nil {
-				return input, fmt.Errorf("area %w", err)
-			}
+	if p.Epic != nil {
+		if strings.TrimSpace(*p.Epic) == "" {
+			return input, errors.New("epic must not be empty; a ticket always belongs to an epic")
 		}
-		input.AreaSlug = p.Area
+		if _, err := domain.Slugify(*p.Epic); err != nil {
+			return input, fmt.Errorf("epic %w", err)
+		}
+		input.EpicSlug = p.Epic
 	}
 	if p.Type != nil {
 		value := domain.TicketType(strings.ToLower(strings.TrimSpace(*p.Type)))
@@ -316,6 +320,13 @@ func (h *Handler) patchTicket(w http.ResponseWriter, r *http.Request, key string
 	}
 	input.ProjectKey, input.Key = projectKey, key
 	ticket, err := h.svc.UpdateTicket(r.Context(), input)
+	var rule *sqlite.RuleError
+	if errors.As(err, &rule) {
+		// An epic rule (such as a done epic) says what to do; a plain
+		// conflict means a stale revision.
+		writeError(w, http.StatusConflict, "conflict", rule.Error())
+		return
+	}
 	if errors.Is(err, sqlite.ErrConflict) {
 		writeError(w, http.StatusConflict, "conflict", "the ticket changed since it was read; reload and try again")
 		return
@@ -388,4 +399,19 @@ func sameOrigin(r *http.Request) bool {
 		return err == nil && parsed.Host != "" && strings.EqualFold(parsed.Host, r.Host)
 	}
 	return true
+}
+
+// openEpicHint lists the project's open epic slugs for the missing-epic error.
+func openEpicHint(ctx context.Context, svc *service.Service, projectKey string) string {
+	epics, err := svc.ListEpics(ctx, projectKey)
+	if err != nil {
+		return "pass the slug of an open epic"
+	}
+	slugs := make([]string, 0, len(epics))
+	for _, epic := range epics {
+		if epic.Status == domain.EpicStatusOpen {
+			slugs = append(slugs, epic.Slug)
+		}
+	}
+	return "pass one of the open epics: " + strings.Join(slugs, ", ")
 }
