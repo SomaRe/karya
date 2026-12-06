@@ -43,6 +43,8 @@ func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
 		return http.MethodPost, h.createProject
 	case parts[0] == "projects" && len(parts) == 3 && parts[2] == "epics":
 		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.createEpic(w, r, parts[1]) }
+	case parts[0] == "projects" && len(parts) == 4 && parts[2] == "epics":
+		return http.MethodPatch, func(w http.ResponseWriter, r *http.Request) { h.patchEpic(w, r, parts[1], parts[3]) }
 	case parts[0] == "tickets" && len(parts) == 1:
 		return http.MethodPost, h.createTicket
 	case parts[0] == "tickets" && len(parts) == 2:
@@ -129,8 +131,9 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 }
 
 type epicCreate struct {
-	Name string `json:"name"`
-	Slug string `json:"slug"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description"`
 }
 
 func (h *Handler) createEpic(w http.ResponseWriter, r *http.Request, projectKey string) {
@@ -156,7 +159,7 @@ func (h *Handler) createEpic(w http.ResponseWriter, r *http.Request, projectKey 
 		badRequest(w, "epic "+err.Error())
 		return
 	}
-	epic, err := h.svc.CreateEpic(r.Context(), projectKey, name, slug, "")
+	epic, err := h.svc.CreateEpic(r.Context(), projectKey, name, slug, body.Description)
 	if errors.Is(err, sqlite.ErrAlreadyExists) {
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an epic with slug %s already exists", slug))
 		return
@@ -166,6 +169,57 @@ func (h *Handler) createEpic(w http.ResponseWriter, r *http.Request, projectKey 
 		return
 	}
 	writeJSON(w, http.StatusCreated, epic)
+}
+
+// epicPatch changes only the fields present. The slug is fixed. There is no
+// revision: an epic's fields are few and the rules are enforced by the store.
+type epicPatch struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Status      *string `json:"status"`
+}
+
+func (h *Handler) patchEpic(w http.ResponseWriter, r *http.Request, projectKey, slugSource string) {
+	var patch epicPatch
+	if !decodeWrite(w, r, &patch) {
+		return
+	}
+	if err := validateProjectKey(projectKey); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	slug, err := domain.Slugify(slugSource)
+	if err != nil {
+		badRequest(w, "epic "+err.Error())
+		return
+	}
+	if patch.Name == nil && patch.Description == nil && patch.Status == nil {
+		badRequest(w, "nothing to change; pass name, description or status")
+		return
+	}
+	input := service.EpicUpdateInput{ProjectKey: projectKey, Slug: slug, Description: patch.Description}
+	if patch.Name != nil {
+		if domain.NormalizeName(*patch.Name) == "" {
+			badRequest(w, "epic name is required")
+			return
+		}
+		input.Name = patch.Name
+	}
+	if patch.Status != nil {
+		status := domain.EpicStatus(strings.ToLower(strings.TrimSpace(*patch.Status)))
+		if !status.Valid() {
+			badRequest(w, "invalid epic status; use open or done")
+			return
+		}
+		input.Status = &status
+	}
+	epic, err := h.svc.UpdateEpic(r.Context(), input)
+	if err != nil {
+		// Rule refusals (open tickets, the built-in Misc epic) are conflicts whose message says what to do.
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, epic)
 }
 
 type ticketCreate struct {
