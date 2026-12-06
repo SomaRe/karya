@@ -4,12 +4,12 @@
   import CancelDialog from '$lib/components/cancel-dialog.svelte'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import TicketCard from '$lib/components/ticket-card.svelte'
-  import type { Area, Status, Ticket } from '$lib/api'
+  import type { Epic, Status, Ticket } from '$lib/api'
   import { statusDot, statusLabel } from '$lib/meta'
   import { changeStatus } from '$lib/mutations.svelte'
   import { cn } from '$lib/utils'
 
-  let { tickets, areas, loading }: { tickets: Ticket[]; areas: Area[]; loading: boolean } = $props()
+  let { tickets, epics, loading }: { tickets: Ticket[]; epics: Epic[]; loading: boolean } = $props()
 
   const columns: Status[] = ['backlog', 'in-progress', 'review', 'done']
   // Cancelled work stays out of the way until asked for.
@@ -27,7 +27,7 @@
     moved = {}
   })
 
-  const areaName = $derived(new Map(areas.map((a) => [a.id, a.name])))
+  const epicName = $derived(new Map(epics.map((e) => [e.id, e.name])))
   const byStatus = $derived.by(() => {
     const groups = new Map<Status, Ticket[]>()
     for (const ticket of tickets) {
@@ -124,7 +124,7 @@
             {#each list as ticket (ticket.key)}
               <TicketCard
                 {ticket}
-                areaName={ticket.area_id ? areaName.get(ticket.area_id) : undefined}
+                epicName={epicName.get(ticket.epic_id)}
                 draggable="true"
                 dragging={dragged?.key === ticket.key}
                 ondragstart={(e) => dragStart(e, ticket)}

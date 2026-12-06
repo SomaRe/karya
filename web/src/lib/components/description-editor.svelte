@@ -3,31 +3,33 @@
   import MarkdownEditor from '$lib/components/markdown-editor.svelte'
   import StaleNotice from '$lib/components/stale-notice.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
-  import type { Ticket, TicketPatch } from '$lib/api'
   import { drafts } from '$lib/drafts.svelte'
   import { renderMarkdown } from '$lib/markdown'
 
+  // The write/preview editor for a ticket's or an epic's description. `id` keys the
+  // unsaved draft; a draft whose saved value has since changed is flagged as stale.
   let {
-    ticket,
+    id,
+    value,
     saving,
     save,
-  }: { ticket: Ticket; saving: boolean; save: (patch: TicketPatch) => Promise<boolean> } = $props()
+    empty = 'No description.',
+  }: { id: string; value: string; saving: boolean; save: (description: string) => Promise<boolean>; empty?: string } = $props()
 
-  const id = $derived(`description:${ticket.key}`)
   const draft = $derived(drafts.get(id))
-  const stale = $derived(!!draft && draft.base !== ticket.description)
-  const rendered = $derived(ticket.description ? renderMarkdown(ticket.description) : '')
+  const stale = $derived(!!draft && draft.base !== value)
+  const rendered = $derived(value ? renderMarkdown(value) : '')
 
-  const edit = () => drafts.set(id, { text: ticket.description, base: ticket.description })
+  const edit = () => drafts.set(id, { text: value, base: value })
   const cancel = () => drafts.delete(id)
   const type = (text: string) => draft && drafts.set(id, { text, base: draft.base })
 
   async function submit(replace = false) {
     // A stale draft is only saved through the explicit "replace" button.
     if (!draft || saving || (stale && !replace)) return
-    if (draft.text === ticket.description) return void cancel()
+    if (draft.text === value) return void cancel()
     const target = id
-    if (await save({ description: draft.text })) drafts.delete(target)
+    if (await save(draft.text)) drafts.delete(target)
   }
 
   function keydown(event: KeyboardEvent) {
@@ -51,7 +53,7 @@
     <div class="grid gap-2" data-editor onkeydown={keydown}>
       <MarkdownEditor value={draft.text} oninput={type} onsubmit={() => submit()} label="Description" rows={10} autofocus class="min-h-48" />
       {#if stale}
-        <StaleNotice what="description" current={ticket.description} ondiscard={cancel} onreplace={() => submit(true)} disabled={saving} />
+        <StaleNotice what="description" current={value} ondiscard={cancel} onreplace={() => submit(true)} disabled={saving} />
       {/if}
       <div class="flex items-center gap-2">
         {#if !stale}
@@ -64,6 +66,6 @@
   {:else if rendered}
     <div class="markdown">{@html rendered}</div>
   {:else}
-    <p class="text-muted-foreground text-sm">No description.</p>
+    <p class="text-muted-foreground text-sm">{empty}</p>
   {/if}
 </section>

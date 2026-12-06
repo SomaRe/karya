@@ -60,6 +60,8 @@ func (h *Handler) serveAPI(w http.ResponseWriter, r *http.Request) {
 		h.listProjects(w, r)
 	case strings.HasPrefix(path, "/api/v1/projects/"):
 		h.projectRoute(w, r, strings.TrimPrefix(path, "/api/v1/projects/"))
+	case path == "/api/v1/epics":
+		h.listAllEpics(w, r)
 	case path == "/api/v1/tickets":
 		h.listTickets(w, r)
 	case strings.HasPrefix(path, "/api/v1/tickets/"):
@@ -79,8 +81,16 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) projectRoute(w http.ResponseWriter, r *http.Request, route string) {
-	key, suffix, hasSuffix := strings.Cut(route, "/")
-	if key == "" || strings.Contains(suffix, "/") || (hasSuffix && suffix != "epics") {
+	parts := strings.Split(route, "/")
+	key := parts[0]
+	valid := key != "" && len(parts) <= 3
+	if len(parts) >= 2 && parts[1] != "epics" {
+		valid = false
+	}
+	if len(parts) == 3 && parts[2] == "" {
+		valid = false
+	}
+	if !valid {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 		return
 	}
@@ -88,21 +98,69 @@ func (h *Handler) projectRoute(w http.ResponseWriter, r *http.Request, route str
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
-	if suffix == "epics" {
+	switch len(parts) {
+	case 1:
+		project, err := h.svc.GetProject(r.Context(), key)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, project)
+	case 2:
 		epics, err := h.svc.ListEpics(r.Context(), key)
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, epics)
+	default:
+		slug, err := domain.Slugify(parts[2])
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "epic "+err.Error())
+			return
+		}
+		epic, err := h.svc.GetEpic(r.Context(), key, slug)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, epic)
+	}
+}
+
+// projectEpic is an epic together with its project's key, for reads that span projects.
+type projectEpic struct {
+	domain.Epic
+	ProjectKey string `json:"project_key"`
+}
+
+// listAllEpics returns every project's epics (optionally only those with the
+// given status), so a cross-project view needs one request rather than one per project.
+func (h *Handler) listAllEpics(w http.ResponseWriter, r *http.Request) {
+	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	if status != "" && !domain.EpicStatus(status).Valid() {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid epic status")
 		return
 	}
-	project, err := h.svc.GetProject(r.Context(), key)
+	projects, err := h.svc.ListProjects(r.Context())
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, project)
+	result := make([]projectEpic, 0)
+	for _, project := range projects {
+		epics, err := h.svc.ListEpics(r.Context(), project.Key)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		for _, epic := range epics {
+			if status == "" || string(epic.Status) == status {
+				result = append(result, projectEpic{Epic: epic, ProjectKey: project.Key})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (h *Handler) listTickets(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +173,9 @@ func (h *Handler) listTickets(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeServiceError(w, err)
 		return
+	}
+	if tickets == nil {
+		tickets = []domain.Ticket{} // an empty list, not null: a new epic has no tickets
 	}
 	writeJSON(w, http.StatusOK, tickets)
 }
@@ -139,6 +200,9 @@ func (h *Handler) ticketRoute(w http.ResponseWriter, r *http.Request, route stri
 		if err != nil {
 			writeServiceError(w, err)
 			return
+		}
+		if notes == nil {
+			notes = []domain.TicketNote{}
 		}
 		writeJSON(w, http.StatusOK, notes)
 		return

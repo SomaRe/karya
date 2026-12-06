@@ -1,13 +1,13 @@
 // The command palette's contents, as data. A new action is one entry in `actions`.
 
-import { router, defaultFilters, projectOf } from './router.svelte'
+import { router, defaultFilters, projectOf, type View } from './router.svelte'
 import { shortcutUi } from './shortcuts.svelte'
 import { theme, themeModes } from './theme.svelte'
-import type { Project, Ticket } from './api'
+import type { Project, ProjectEpic, Ticket } from './api'
 import { statusLabel } from './meta'
-import { openNewProject, openNewTicket } from './ui-state.svelte'
+import { openNewEpic, openNewProject, openNewTicket } from './ui-state.svelte'
 
-export type CommandGroup = 'Actions' | 'Projects' | 'Tickets'
+export type CommandGroup = 'Actions' | 'Projects' | 'Epics' | 'Tickets'
 
 export interface Command {
   id: string
@@ -32,6 +32,7 @@ export const actions: Command[] = [
   { id: 'home', label: 'Go to Home', group: 'Actions', keywords: ['dashboard'], shortcut: 'g h', run: () => router.go({ project: null, ticket: null }) },
   { id: 'view-list', label: 'Switch to list view', group: 'Actions', keywords: ['table'], shortcut: 'g l', when: inProject, run: () => showView('list') },
   { id: 'view-board', label: 'Switch to board view', group: 'Actions', keywords: ['kanban', 'columns'], shortcut: 'g b', when: inProject, run: () => showView('board') },
+  { id: 'view-epics', label: 'Show epics', group: 'Actions', keywords: ['epic list', 'view epics'], shortcut: 'g e', when: inProject, run: () => showView('epics') },
   ...themeModes.map(
     (mode): Command => ({
       id: `theme-${mode.value}`,
@@ -42,16 +43,17 @@ export const actions: Command[] = [
     }),
   ),
   { id: 'new-ticket', label: 'New ticket', group: 'Actions', keywords: ['create', 'add'], shortcut: 'c', run: () => openNewTicket() },
+  { id: 'new-epic', label: 'New epic', group: 'Actions', keywords: ['create', 'add'], when: inProject, run: () => openNewEpic() },
   { id: 'new-project', label: 'New project', group: 'Actions', keywords: ['create', 'add'], run: () => openNewProject() },
   { id: 'shortcuts', label: 'Show keyboard shortcuts', group: 'Actions', keywords: ['help', 'keys'], shortcut: '?', run: () => (shortcutUi.help = true) },
 ]
 
-function showView(view: 'list' | 'board') {
+function showView(view: View) {
   router.setView(view)
   if (router.route.ticket) router.go({ ticket: null })
 }
 
-/** Opening something in another project drops the area filter, since areas belong to a project. */
+/** Opening something in another project drops the epic filter, since epics belong to a project. */
 const filtersFor = (project: string) =>
   router.route.project === project ? router.route.filters : { ...defaultFilters }
 
@@ -63,6 +65,18 @@ export const projectCommands = (projects: Project[]): Command[] =>
     keywords: [p.key],
     run: () => router.go({ project: p.key, ticket: null, filters: filtersFor(p.key) }),
   }))
+
+export const epicCommands = (epics: ProjectEpic[], projects: Project[]): Command[] => {
+  const names = new Map(projects.map((p) => [p.key, p.name]))
+  return epics.map((e) => ({
+    id: `epic-${e.project_key}-${e.slug}`,
+    label: e.name,
+    group: 'Epics',
+    keywords: [e.slug, e.project_key],
+    hint: `${names.get(e.project_key) ?? ''} epic ${e.status}`,
+    run: () => router.go(router.epicRoute(e.project_key, e.slug)),
+  }))
+}
 
 export const ticketCommands = (tickets: Ticket[], projects: Project[]): Command[] => {
   const names = new Map(projects.map((p) => [p.id, p.name]))

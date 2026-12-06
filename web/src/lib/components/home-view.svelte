@@ -1,8 +1,9 @@
 <script lang="ts">
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
+  import EpicProgress from '$lib/components/epic-progress.svelte'
   import TicketCard from '$lib/components/ticket-card.svelte'
-  import { api, isAbort, type Project, type Ticket } from '$lib/api'
-  import { statusDot } from '$lib/meta'
+  import { api, isAbort, type Project, type ProjectEpic, type Ticket } from '$lib/api'
+  import { MISC, sortEpics, statusDot } from '$lib/meta'
   import { changes } from '$lib/mutations.svelte'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
@@ -12,6 +13,7 @@
   const RECENT = 12
 
   let tickets = $state<Ticket[]>([])
+  let openEpics = $state<ProjectEpic[]>([])
   let loading = $state(true)
   let error = $state<string | null>(null)
 
@@ -21,9 +23,10 @@
     void changes.version // reload after a write made from the panel or a dialog
     const controller = new AbortController()
     loading = !tickets.length
-    Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal)))
-      .then((lists) => {
+    Promise.all([Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal))), api.allEpics('open', controller.signal)])
+      .then(([lists, epics]) => {
         tickets = lists.flat()
+        openEpics = epics
         error = null
       })
       .catch((e) => {
@@ -44,6 +47,13 @@
     { title: 'In progress', hint: '', list: tickets.filter((t) => t.status === 'in-progress').sort(newest) },
     { title: 'In review', hint: '', list: tickets.filter((t) => t.status === 'review').sort(newest) },
   ])
+  // Open epics (not Misc, which is never finished) with work under way.
+  const activeEpics = $derived.by(() => {
+    const underway = new Set(tickets.filter((t) => t.status === 'in-progress' || t.status === 'review').map((t) => t.epic_id))
+    return sortEpics(openEpics.filter((e) => e.slug !== MISC && underway.has(e.id))).sort(
+      (a, b) => a.project_key.localeCompare(b.project_key),
+    )
+  })
   const recent = $derived([...tickets].sort(newest).slice(0, RECENT))
 
   const summary = $derived(
@@ -97,6 +107,34 @@
       {/each}
     </div>
   </section>
+
+  {#if loading || activeEpics.length}
+    <section aria-labelledby="epics-heading">
+      <h2 id="epics-heading" class="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase">
+        Active epics {#if !loading}<span class="tabular-nums">({activeEpics.length})</span>{/if}
+        <span class="ml-1 tracking-normal normal-case">· open epics with work in progress or in review</span>
+      </h2>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+        {#if loading}
+          {#each { length: 3 } as _, i (i)}<Skeleton class="h-16 rounded-lg" />{/each}
+        {:else}
+          {#each activeEpics as epic (epic.id)}
+            <a
+              href={router.href(router.epicRoute(epic.project_key, epic.slug))}
+              data-active-epic={epic.slug}
+              class="bg-card hover:border-foreground/20 flex flex-col gap-1.5 rounded-lg border p-3 transition-colors"
+            >
+              <div class="flex items-baseline gap-2">
+                <span class="text-muted-foreground font-mono text-xs">{epic.project_key}</span>
+                <span class="min-w-0 truncate text-sm font-medium">{epic.name}</span>
+              </div>
+              <EpicProgress progress={epic.progress} />
+            </a>
+          {/each}
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   {#each sections as section (section.title)}
     {#if loading || section.list.length}

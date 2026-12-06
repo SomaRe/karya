@@ -1,13 +1,13 @@
 <script lang="ts">
   import NoteForm from '$lib/components/note-form.svelte'
-  import TicketEditDescription from '$lib/components/ticket-edit-description.svelte'
+  import DescriptionEditor from '$lib/components/description-editor.svelte'
   import TicketEditFields from '$lib/components/ticket-edit-fields.svelte'
   import TicketEditTitle from '$lib/components/ticket-edit-title.svelte'
   import { Separator } from '$lib/components/ui/separator/index.js'
   import * as Sheet from '$lib/components/ui/sheet/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import StatusBadge from '$lib/components/status-badge.svelte'
-  import { api, isAbort, type Area, type Note, type Ticket, type TicketPatch } from '$lib/api'
+  import { api, isAbort, type Epic, type Note, type Ticket, type TicketPatch } from '$lib/api'
   import { keepOpenForEditor } from '$lib/editor-escape'
   import { renderMarkdown } from '$lib/markdown'
   import { formatDate, timeAgo } from '$lib/meta'
@@ -19,7 +19,7 @@
   const key = $derived(router.route.ticket)
   // Tickets open from Home as well as from their project, so the project comes from the key.
   const project = $derived(key ? projectOf(key) : '')
-  let areas = $state<Area[]>([])
+  let epics = $state<Epic[]>([])
 
   let ticket = $state<Ticket | null>(null)
   let notes = $state<Note[]>([])
@@ -39,13 +39,13 @@
       api.ticket(project, current, controller.signal),
       api.notes(project, current, controller.signal),
       api.tickets({ project, parent: current }, controller.signal),
-      api.areas(project, controller.signal),
+      api.epics(project, controller.signal),
     ])
-      .then(([t, n, c, a]) => {
+      .then(([t, n, c, e]) => {
         ticket = t
         notes = n
         children = c
-        areas = a
+        epics = e
       })
       .catch((e) => {
         if (isAbort(e)) return
@@ -60,6 +60,7 @@
 
   // Keep showing the previous ticket while the next one loads, but never a different ticket's data as final.
   const shown = $derived(ticket && ticket.key === key ? ticket : null)
+  const epic = $derived(shown ? epics.find((e) => e.id === shown.epic_id) : undefined)
   let cancelling = $state<Ticket | null>(null)
   let saving = $state(false)
 
@@ -118,11 +119,15 @@
             <span>/</span>
           {/if}
           <span>{shown.key}</span>
+          {#if epic}
+            <span>·</span>
+            <a class="hover:text-foreground min-w-0 truncate font-sans" href={router.href(router.epicRoute(project, epic.slug))} data-epic-link>{epic.name}</a>
+          {/if}
         </div>
         {#key shown.key}
           <TicketEditTitle ticket={shown} {saving} {save} />
           <Sheet.Description class="sr-only">Ticket details for {shown.key}</Sheet.Description>
-          <TicketEditFields ticket={shown} {areas} {saving} {save} oncancel={() => (cancelling = shown)} />
+          <TicketEditFields ticket={shown} {epics} {saving} {save} oncancel={() => (cancelling = shown)} />
         {/key}
       </Sheet.Header>
 
@@ -135,7 +140,7 @@
         {/if}
 
         {#key shown.key}
-          <TicketEditDescription ticket={shown} {saving} {save} />
+          <DescriptionEditor id="description:{shown.key}" value={shown.description} {saving} save={(description) => save({ description })} />
         {/key}
 
         {#if children.length}

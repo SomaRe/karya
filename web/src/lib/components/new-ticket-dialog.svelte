@@ -1,15 +1,15 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import AreaPicker from '$lib/components/area-picker.svelte'
+  import EpicPicker from '$lib/components/epic-picker.svelte'
   import MarkdownEditor from '$lib/components/markdown-editor.svelte'
   import OptionSelect from '$lib/components/option-select.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
   import * as Dialog from '$lib/components/ui/dialog/index.js'
   import { Input } from '$lib/components/ui/input/index.js'
   import { Label } from '$lib/components/ui/label/index.js'
-  import { api, isAbort, type Area, type Priority, type Project, type Ticket, type TicketType } from '$lib/api'
+  import { api, isAbort, type Epic, type Priority, type Project, type Ticket, type TicketType } from '$lib/api'
   import { keepOpenForEditor } from '$lib/editor-escape'
-  import { priorities, priorityLabel, types } from '$lib/meta'
+  import { MISC, priorities, priorityLabel, types } from '$lib/meta'
   import { changes, createTicket } from '$lib/mutations.svelte'
   import { projectOf, router } from '$lib/router.svelte'
   import { ui } from '$lib/ui-state.svelte'
@@ -17,7 +17,7 @@
   const NONE = '_none'
 
   let projects = $state<Project[]>([])
-  let areas = $state<Area[]>([])
+  let epics = $state<Epic[]>([])
   let tickets = $state<Ticket[]>([])
   let error = $state<string | null>(null)
 
@@ -26,7 +26,8 @@
   let description = $state('')
   let type = $state<TicketType>('task')
   let priority = $state<Priority>('medium')
-  let area = $state('')
+  // The epic asked for; `epic` below is what is actually used (an epic that isn't open falls back to Misc).
+  let wantedEpic = $state('')
   let parent = $state('')
   let saving = $state(false)
   // Whether to ask for the project; kept apart from the request so it holds while the dialog closes.
@@ -41,7 +42,8 @@
     untrack(() => {
       project = request.project ?? ''
       choosing = !request.project
-      title = description = area = parent = ''
+      title = description = parent = ''
+      wantedEpic = request.epic
       type = 'task'
       priority = 'medium'
       error = null
@@ -61,12 +63,12 @@
 
   $effect(() => {
     if (!open || !project) return
-    void changes.version // an area created here shows up after the reload
+    void changes.version
     const controller = new AbortController()
     const key = project
-    Promise.all([api.areas(key, controller.signal), api.tickets({ project: key }, controller.signal)])
-      .then(([a, t]) => {
-        areas = a
+    Promise.all([api.epics(key, controller.signal), api.tickets({ project: key }, controller.signal)])
+      .then(([e, t]) => {
+        epics = e
         tickets = t
       })
       .catch(fail)
@@ -79,14 +81,16 @@
 
   function pickProject(key: string) {
     project = key
-    area = parent = ''
-    areas = []
+    wantedEpic = MISC
+    parent = ''
+    epics = []
     tickets = []
   }
 
   // Only offer data that belongs to the picked project (the previous one's may still be loading out).
   const projectId = $derived(projects.find((p) => p.key === project)?.id)
-  const ownAreas = $derived(areas.filter((a) => a.project_id === projectId))
+  const ownEpics = $derived(epics.filter((e) => e.project_id === projectId))
+  const epic = $derived(ownEpics.some((e) => e.slug === wantedEpic && e.status === 'open') ? wantedEpic : MISC)
   const projectName = $derived(projects.find((p) => p.key === project)?.name ?? project)
 
   // Unfinished tickets first, newest first.
@@ -99,7 +103,8 @@
       .map((t) => ({ value: t.key, label: `${t.key} · ${t.title.length > 60 ? t.title.slice(0, 59) + '…' : t.title}` })),
   ])
 
-  const ready = $derived(!!project && !!title.trim() && !saving)
+  // The epic list has to be loaded, so the epic shown is the one used.
+  const ready = $derived(!!project && !!title.trim() && ownEpics.length > 0 && !saving)
 
   async function submit() {
     if (!ready) return
@@ -111,7 +116,7 @@
         description,
         type,
         priority,
-        ...(area && { area }),
+        epic,
         ...(parent && { parent }),
       })
       if (ui.newTicket !== request) return // closed meanwhile
@@ -119,7 +124,7 @@
       const key = projectOf(created.key)
       // Open it over the current page, unless that page is another project.
       if (router.route.project && router.route.project !== key) {
-        router.go({ project: key, ticket: created.key, filters: { ...router.route.filters, area: '' } })
+        router.go({ project: key, ticket: created.key, epic: null, filters: { ...router.route.filters, epic: '' } })
       } else {
         router.go({ ticket: created.key })
       }
@@ -204,10 +209,8 @@
           display="{priorityLabel(priority)} priority"
           onchange={(v) => (priority = v)}
         />
-        {#if project}
-          {#key project}
-            <AreaPicker {project} areas={ownAreas} value={area} onchange={(slug) => (area = slug)} />
-          {/key}
+        {#if project && ownEpics.length}
+          <EpicPicker epics={ownEpics.filter((e) => e.status === 'open')} value={epic} onchange={(slug) => (wantedEpic = slug)} />
         {/if}
       </div>
       {#if parentOptions.length > 1}

@@ -1,5 +1,5 @@
 // j/k selection and [ ] stepping. Both follow what is on screen: any element
-// with data-ticket-key inside the main area (list rows, board cards), in page order.
+// with data-ticket-key inside the main region (list rows, board cards), in page order.
 
 import { router } from './router.svelte'
 

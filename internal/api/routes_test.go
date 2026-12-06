@@ -139,6 +139,134 @@ func TestCreateEpic(t *testing.T) {
 	}
 }
 
+func TestCreateEpicDescription(t *testing.T) {
+	h, _ := seed(t)
+	epic := decodeStatus[domain.Epic](t, send(t, h, http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"Goal","description":"## Done when\nit ships"}`, nil), http.StatusCreated)
+	if epic.Description != "## Done when\nit ships" || epic.Status != domain.EpicStatusOpen {
+		t.Fatalf("epic = %+v", epic)
+	}
+}
+
+func TestGetEpic(t *testing.T) {
+	h, svc := seed(t)
+	ctx := context.Background()
+	if _, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "api", Title: "In api"}); err != nil {
+		t.Fatal(err)
+	}
+	epic := decodeStatus[domain.Epic](t, send(t, h, http.MethodGet, "/api/v1/projects/APP/epics/api", ``, nil), http.StatusOK)
+	if epic.Slug != "api" || epic.Progress.Total != 1 || epic.Progress.Open != 1 {
+		t.Fatalf("epic = %+v", epic)
+	}
+	for _, tc := range []struct {
+		name, target string
+		status       int
+	}{
+		{"unknown epic", "/api/v1/projects/APP/epics/nope", http.StatusNotFound},
+		{"unknown project", "/api/v1/projects/NOPE/epics/api", http.StatusNotFound},
+		{"bad project key", "/api/v1/projects/a-b/epics/api", http.StatusBadRequest},
+		{"unsluggable epic", "/api/v1/projects/APP/epics/!!", http.StatusBadRequest},
+		{"too deep", "/api/v1/projects/APP/epics/api/x", http.StatusNotFound},
+		{"not epics", "/api/v1/projects/APP/areas/api", http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := send(t, h, http.MethodGet, tc.target, ``, nil); got.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", got.Code, tc.status, got.Body.String())
+			}
+		})
+	}
+}
+
+func TestListAllEpics(t *testing.T) {
+	h, svc := seed(t)
+	ctx := context.Background()
+	done := domain.EpicStatusDone
+	if _, err := svc.CreateEpic(ctx, "OTHER", "Old", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateEpic(ctx, service.EpicUpdateInput{ProjectKey: "OTHER", Slug: "old", Status: &done}); err != nil {
+		t.Fatal(err)
+	}
+	all := decodeStatus[[]projectEpic](t, send(t, h, http.MethodGet, "/api/v1/epics", ``, nil), http.StatusOK)
+	// APP has misc and api, OTHER has misc and old.
+	if len(all) != 4 {
+		t.Fatalf("epics = %+v", all)
+	}
+	open := decodeStatus[[]projectEpic](t, send(t, h, http.MethodGet, "/api/v1/epics?status=open", ``, nil), http.StatusOK)
+	if len(open) != 3 {
+		t.Fatalf("open epics = %+v", open)
+	}
+	for _, e := range open {
+		if e.ProjectKey == "" || e.Status != domain.EpicStatusOpen {
+			t.Fatalf("epic = %+v", e)
+		}
+	}
+	if got := send(t, h, http.MethodGet, "/api/v1/epics?status=bogus", ``, nil); got.Code != http.StatusBadRequest {
+		t.Fatalf("bad status = %d", got.Code)
+	}
+}
+
+func TestPatchEpic(t *testing.T) {
+	h, svc := seed(t)
+	ctx := context.Background()
+	const target = "/api/v1/projects/APP/epics/api"
+	epic := decodeStatus[domain.Epic](t, send(t, h, http.MethodPatch, target, `{"name":" Public  API ","description":"Goal"}`, nil), http.StatusOK)
+	if epic.Name != "Public API" || epic.Description != "Goal" || epic.Slug != "api" || epic.Status != domain.EpicStatusOpen {
+		t.Fatalf("epic = %+v", epic)
+	}
+	// Only the fields passed change; an empty description is a real value.
+	epic = decodeStatus[domain.Epic](t, send(t, h, http.MethodPatch, target, `{"description":""}`, nil), http.StatusOK)
+	if epic.Name != "Public API" || epic.Description != "" {
+		t.Fatalf("epic = %+v", epic)
+	}
+	// Open tickets keep an epic from being marked done, and the message says how many.
+	ticket, err := svc.CreateTicket(ctx, service.TicketCreateInput{ProjectKey: "APP", EpicSlug: "api", Title: "Open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeStatus[apiError](t, send(t, h, http.MethodPatch, target, `{"status":"done"}`, nil), http.StatusConflict)
+	if got.Error.Code != "conflict" || !strings.Contains(got.Error.Message, "1 open ticket") {
+		t.Fatalf("error = %+v", got)
+	}
+	revision := ticket.Revision
+	cancelled := domain.StatusCancelled
+	reason := "no"
+	if _, err := svc.UpdateTicket(ctx, service.TicketUpdateInput{ProjectKey: "APP", Key: ticket.Key, Revision: &revision, Status: &cancelled, Reason: &reason}); err != nil {
+		t.Fatal(err)
+	}
+	epic = decodeStatus[domain.Epic](t, send(t, h, http.MethodPatch, target, `{"status":" Done "}`, nil), http.StatusOK)
+	if epic.Status != domain.EpicStatusDone {
+		t.Fatalf("epic = %+v", epic)
+	}
+	// A done epic takes no new tickets, until it is reopened.
+	runRejects(t, h, http.MethodPost, []writeCase{
+		{"create in done epic", "/api/v1/tickets?project=APP", `{"title":"x","epic":"api"}`, http.StatusConflict, "is done"},
+	})
+	epic = decodeStatus[domain.Epic](t, send(t, h, http.MethodPatch, target, `{"status":"open"}`, nil), http.StatusOK)
+	if epic.Status != domain.EpicStatusOpen {
+		t.Fatalf("epic = %+v", epic)
+	}
+	runRejects(t, h, http.MethodPatch, []writeCase{
+		{"misc done", "/api/v1/projects/APP/epics/misc", `{"status":"done"}`, http.StatusConflict, "Misc"},
+		{"misc rename", "/api/v1/projects/APP/epics/misc", `{"name":"Other"}`, http.StatusConflict, "Misc"},
+		{"nothing to change", target, `{}`, http.StatusBadRequest, "nothing to change"},
+		{"null fields only", target, `{"name":null}`, http.StatusBadRequest, "nothing to change"},
+		{"blank name", target, `{"name":"  "}`, http.StatusBadRequest, "name is required"},
+		{"bad status", target, `{"status":"archived"}`, http.StatusBadRequest, "status"},
+		{"empty status", target, `{"status":""}`, http.StatusBadRequest, "status"},
+		{"slug is fixed", target, `{"slug":"x"}`, http.StatusBadRequest, "unknown field"},
+		{"wrong type", target, `{"description":4}`, http.StatusBadRequest, "invalid JSON body"},
+		{"unknown epic", "/api/v1/projects/APP/epics/nope", `{"name":"x"}`, http.StatusNotFound, "epic"},
+		{"unknown project", "/api/v1/projects/NOPE/epics/api", `{"name":"x"}`, http.StatusNotFound, "not found"},
+		{"bad project key", "/api/v1/projects/a-b/epics/api", `{"name":"x"}`, http.StatusBadRequest, "project key"},
+		{"unsluggable epic", "/api/v1/projects/APP/epics/!!", `{"name":"x"}`, http.StatusBadRequest, "epic"},
+	})
+	// Misc's description can be edited.
+	misc := decodeStatus[domain.Epic](t, send(t, h, http.MethodPatch, "/api/v1/projects/APP/epics/misc", `{"description":"Odds and ends","name":"Misc"}`, nil), http.StatusOK)
+	if misc.Description != "Odds and ends" {
+		t.Fatalf("misc = %+v", misc)
+	}
+}
+
 func TestCreateTicket(t *testing.T) {
 	h, svc := seed(t)
 	ticket := decodeStatus[domain.Ticket](t, send(t, h, http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"Plain","epic":"misc"}`, nil), http.StatusCreated)
@@ -264,6 +392,7 @@ func TestAddNote(t *testing.T) {
 var writeRoutes = []struct{ method, target, body string }{
 	{http.MethodPost, "/api/v1/projects", `{"key":"NEW","name":"New"}`},
 	{http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"New"}`},
+	{http.MethodPatch, "/api/v1/projects/APP/epics/api", `{"description":"New"}`},
 	{http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"New","epic":"misc"}`},
 	{http.MethodPatch, "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"title":"New"}`},
 	{http.MethodPost, "/api/v1/tickets/APP-1/notes?project=APP", `{"body":"New"}`},
@@ -321,7 +450,8 @@ func TestMethodsNotAllowed(t *testing.T) {
 		"/api/v1/projects":                          "GET, HEAD, POST",
 		"/api/v1/projects/APP":                      "GET, HEAD",
 		"/api/v1/projects/APP/epics":                "GET, HEAD, POST",
-		"/api/v1/projects/APP/epics/api":            "GET, HEAD",
+		"/api/v1/projects/APP/epics/api":            "GET, HEAD, PATCH",
+		"/api/v1/epics":                             "GET, HEAD",
 		"/api/v1/tickets?project=APP":               "GET, HEAD, POST",
 		"/api/v1/tickets/APP-1?project=APP":         "GET, HEAD, PATCH",
 		"/api/v1/tickets/APP-1/notes?project=APP":   "GET, HEAD, POST",
@@ -342,5 +472,16 @@ func TestMethodsNotAllowed(t *testing.T) {
 	}
 	if got, err := svc.GetTicket(context.Background(), "APP", "APP-1"); err != nil || got.Revision != 1 {
 		t.Fatalf("ticket = %+v, %v", got, err)
+	}
+}
+
+// Lists are JSON arrays even when empty, so the UI can always iterate them.
+func TestEmptyListsAreArrays(t *testing.T) {
+	h, _ := seed(t)
+	for _, target := range []string{"/api/v1/tickets?project=APP&epic=api", "/api/v1/tickets/APP-1/notes?project=APP"} {
+		recorder := send(t, h, http.MethodGet, target, ``, nil)
+		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "[]" {
+			t.Fatalf("%s = %d %q", target, recorder.Code, recorder.Body.String())
+		}
 	}
 }

@@ -9,14 +9,14 @@
 
   let {
     ticket,
-    areaName,
+    epicName,
     projectName,
     showStatus = false,
     dragging = false,
     ...rest
   }: {
     ticket: Ticket
-    areaName?: string
+    epicName?: string
     /** Set on cross-project views, where the project isn't obvious from the page. */
     projectName?: string
     showStatus?: boolean
@@ -53,7 +53,7 @@
     {#if showStatus}<StatusBadge status={ticket.status} class="text-xs" />{/if}
     <span class={priorityText[ticket.priority]}>{priorityLabel(ticket.priority)}</span>
     {#if ticket.type !== 'task'}<span>{typeLabel(ticket.type)}</span>{/if}
-    {#if areaName}<span class="truncate">{areaName}</span>{/if}
+    {#if epicName}<span class="truncate">{epicName}</span>{/if}
     {#if ticket.parent_key}<span class="font-mono">↳ {ticket.parent_key}</span>{/if}
     <span class="ml-auto" title={formatDate(ticket.updated_at)}>{timeAgo(ticket.updated_at)}</span>
   </div>

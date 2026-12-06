@@ -1,5 +1,5 @@
 import { toast } from 'svelte-sonner'
-import { ApiError, api, type Area, type NewTicket, type Note, type Project, type Status, type Ticket, type TicketPatch } from './api'
+import { api, isStaleRevision, type Epic, type EpicPatch, type NewTicket, type Note, type Project, type Status, type Ticket, type TicketPatch } from './api'
 import { statusLabel } from './meta'
 import { projectOf } from './router.svelte'
 
@@ -17,7 +17,7 @@ async function write<T>(run: () => Promise<T>, success: (result: T) => string, f
     toast.success(success(result))
     return result
   } catch (error) {
-    if (conflict && error instanceof ApiError && error.status === 409) {
+    if (conflict && isStaleRevision(error)) {
       toast.error(conflict, { description: 'Reloaded the latest version; nothing was overwritten. Try again if it still applies.' })
     } else {
       toast.error(failure, { description: error instanceof Error ? error.message : String(error) })
@@ -63,9 +63,17 @@ export const createProject = (key: string, name: string): Promise<Project> =>
     "Couldn't create the project",
   )
 
-export const createArea = (project: string, name: string): Promise<Area> =>
+export const createEpic = (project: string, name: string, description: string): Promise<Epic> =>
   write(
-    () => api.createArea(project, name),
-    (created) => `Area ${created.name} created`,
-    "Couldn't create the area",
+    () => api.createEpic(project, name, description),
+    (created) => `Epic ${created.name} created`,
+    "Couldn't create the epic",
+  )
+
+/** Edits an epic. A refusal (open tickets, a done epic) is shown with the server's own explanation. */
+export const updateEpic = (project: string, epic: Epic, patch: EpicPatch): Promise<Epic> =>
+  write(
+    () => api.updateEpic(project, epic.slug, patch),
+    () => (patch.status ? (patch.status === 'done' ? `${epic.name} marked done` : `${epic.name} reopened`) : `${epic.name} saved`),
+    patch.status ? `Couldn't ${patch.status === 'done' ? 'mark' : 'reopen'} ${epic.name}${patch.status === 'done' ? ' done' : ''}` : `Couldn't save ${epic.name}`,
   )
