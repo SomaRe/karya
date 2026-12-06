@@ -104,14 +104,23 @@ var ticketListCmd = &cobra.Command{
 			return err
 		}
 		return writeResource(cmd, tickets, func() error {
+			// Show each ticket's epic by slug, which is what --epic takes.
+			epics, err := svc.ListEpics(commandContext(), input.ProjectKey)
+			if err != nil {
+				return err
+			}
+			slugs := make(map[int64]string, len(epics))
+			for _, epic := range epics {
+				slugs[epic.ID] = epic.Slug
+			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "KEY\tTITLE\tSTATUS\tPRIORITY\tEPIC ID\tPARENT\tFLAGGED\tREVISION")
+			fmt.Fprintln(w, "KEY\tTITLE\tSTATUS\tPRIORITY\tEPIC\tPARENT\tFLAGGED\tREVISION")
 			for _, ticket := range tickets {
 				parent := ""
 				if ticket.ParentKey != nil {
 					parent = *ticket.ParentKey
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%t\t%d\n", ticket.Key, ticket.Title, ticket.Status, ticket.Priority, ticket.EpicID, parent, ticket.Flagged, ticket.Revision)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%d\n", ticket.Key, ticket.Title, ticket.Status, ticket.Priority, slugs[ticket.EpicID], parent, ticket.Flagged, ticket.Revision)
 			}
 			return w.Flush()
 		})
