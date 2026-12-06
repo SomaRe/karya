@@ -10,17 +10,38 @@ export interface Project {
   name: string
 }
 
-export interface Area {
+export type EpicStatus = 'open' | 'done'
+
+export interface EpicProgress {
+  total: number
+  done: number
+  cancelled: number
+  /** backlog + in-progress + review */
+  open: number
+}
+
+export interface Epic {
   id: number
   project_id: number
   name: string
   slug: string
+  /** Markdown: the goal and what finished means. */
+  description: string
+  status: EpicStatus
+  created_at: string
+  updated_at: string
+  progress: EpicProgress
+}
+
+/** An epic from the cross-project list. */
+export interface ProjectEpic extends Epic {
+  project_key: string
 }
 
 export interface Ticket {
   id: number
   project_id: number
-  area_id: number | null
+  epic_id: number
   parent_key: string | null
   number: number
   key: string
@@ -47,7 +68,7 @@ export interface Note {
 
 export interface TicketQuery {
   project: string
-  area?: string
+  epic?: string
   parent?: string
   status?: Status
   type?: TicketType
@@ -60,8 +81,8 @@ export interface TicketQuery {
 export interface TicketPatch {
   title?: string
   description?: string
-  /** Area slug; "" clears it. */
-  area?: string
+  /** Slug of the open epic to move to. */
+  epic?: string
   type?: TicketType
   priority?: Priority
   flagged?: boolean
@@ -70,10 +91,18 @@ export interface TicketPatch {
   reason?: string
 }
 
+/** Fields of an epic edit; only those present change. The slug is fixed. */
+export interface EpicPatch {
+  name?: string
+  description?: string
+  status?: EpicStatus
+}
+
 export interface NewTicket {
   title: string
   description?: string
-  area?: string
+  /** Required: slug of an open epic. */
+  epic: string
   parent?: string
   type?: TicketType
   priority?: Priority
@@ -113,19 +142,24 @@ const enc = encodeURIComponent
 
 export const api = {
   projects: (signal?: AbortSignal) => get<Project[]>('/api/v1/projects', signal),
-  areas: (project: string, signal?: AbortSignal) =>
-    get<Area[]>(`/api/v1/projects/${enc(project)}/areas`, signal),
+  epics: (project: string, signal?: AbortSignal) =>
+    get<Epic[]>(`/api/v1/projects/${enc(project)}/epics`, signal),
+  epic: (project: string, slug: string, signal?: AbortSignal) =>
+    get<Epic>(`/api/v1/projects/${enc(project)}/epics/${enc(slug)}`, signal),
+  /** Every project's epics, optionally only open or done ones. */
+  allEpics: (status?: EpicStatus, signal?: AbortSignal) =>
+    get<ProjectEpic[]>(`/api/v1/epics${status ? `?status=${status}` : ''}`, signal),
   tickets(query: TicketQuery, signal?: AbortSignal) {
     const params = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined && value !== '') params.set(key, String(value))
     }
-    return get<Ticket[]>(`/api/v1/tickets?${params}`, signal)
+    return get<Ticket[] | null>(`/api/v1/tickets?${params}`, signal).then((list) => list ?? [])
   },
   ticket: (project: string, key: string, signal?: AbortSignal) =>
     get<Ticket>(`/api/v1/tickets/${enc(key)}?project=${enc(project)}`, signal),
   notes: (project: string, key: string, signal?: AbortSignal) =>
-    get<Note[]>(`/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, signal),
+    get<Note[] | null>(`/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, signal).then((list) => list ?? []),
 
   /** A revision-checked edit. A stale revision fails with status 409. */
   updateTicket: (project: string, key: string, revision: number, patch: TicketPatch) =>
@@ -135,8 +169,14 @@ export const api = {
   addNote: (project: string, key: string, body: string) =>
     send<Note>('POST', `/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, { body }),
   createProject: (key: string, name: string) => send<Project>('POST', '/api/v1/projects', { key, name }),
-  createArea: (project: string, name: string) =>
-    send<Area>('POST', `/api/v1/projects/${enc(project)}/areas`, { name }),
+  createEpic: (project: string, name: string, description: string) =>
+    send<Epic>('POST', `/api/v1/projects/${enc(project)}/epics`, { name, description }),
+  updateEpic: (project: string, slug: string, patch: EpicPatch) =>
+    send<Epic>('PATCH', `/api/v1/projects/${enc(project)}/epics/${enc(slug)}`, patch),
 }
+
+/** A ticket edit refused because someone else saved first (other 409s are epic rules with their own message). */
+export const isStaleRevision = (error: unknown) =>
+  error instanceof ApiError && error.status === 409 && error.message.includes('changed since it was read')
 
 export const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'

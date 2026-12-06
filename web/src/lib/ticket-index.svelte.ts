@@ -1,13 +1,14 @@
-// Every project's tickets, for the command palette. Loaded when first asked for,
+// Every project's tickets and epics, for the command palette. Loaded when first asked for,
 // kept afterwards, and reloaded after writes made in this page.
 
-import { api, type Project, type Ticket } from './api'
+import { api, type Project, type ProjectEpic, type Ticket } from './api'
 
 /** The CLI and other devices write too, so an older copy is refreshed behind the scenes. */
 const STALE_MS = 30_000
 
 class TicketIndex {
   tickets = $state.raw<Ticket[]>([])
+  epics = $state.raw<ProjectEpic[]>([])
   loading = $state(false)
   error = $state<string | null>(null)
   #stamp = ''
@@ -23,12 +24,13 @@ class TicketIndex {
     const request = ++this.#request
     this.loading = true
     // The API lists one project at a time; there are few enough projects to ask each in parallel.
-    Promise.all(projects.map((p) => api.tickets({ project: p.key })))
-      .then((lists) => {
+    Promise.all([Promise.all(projects.map((p) => api.tickets({ project: p.key }))), api.allEpics()])
+      .then(([lists, epics]) => {
         if (request !== this.#request) return
         const finished = (t: Ticket) => Number(t.status === 'done' || t.status === 'cancelled')
         // Open tickets first, newest first: the order equally good matches are shown in.
         this.tickets = lists.flat().sort((a, b) => finished(a) - finished(b) || b.updated_at.localeCompare(a.updated_at))
+        this.epics = epics
         this.error = null
         this.#loadedAt = Date.now()
       })

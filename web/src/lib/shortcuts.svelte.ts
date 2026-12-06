@@ -2,7 +2,7 @@
 
 import { palette } from './commands.svelte'
 import { clearSelection, moveSelection, openSelection, stepTicket } from './keyboard-nav'
-import { router } from './router.svelte'
+import { router, type View } from './router.svelte'
 import { openNewTicket } from './ui-state.svelte'
 
 export const shortcutUi = $state({ help: false })
@@ -20,7 +20,7 @@ export interface Shortcut {
   run: () => void | boolean
 }
 
-const setView = (view: 'list' | 'board') => {
+const setView = (view: View) => {
   if (!router.route.project) return
   clearSelection()
   router.setView(view)
@@ -42,6 +42,7 @@ export const shortcuts: Shortcut[] = [
   { keys: ['g', 'h'], label: 'Home', group: 'Go to', scopes: ['page'], run: () => router.go({ project: null, ticket: null }) },
   { keys: ['g', 'l'], label: 'List view', group: 'Go to', scopes: ['page'], run: () => setView('list') },
   { keys: ['g', 'b'], label: 'Board view', group: 'Go to', scopes: ['page'], run: () => setView('board') },
+  { keys: ['g', 'e'], label: 'Epics', group: 'Go to', scopes: ['page'], run: () => setView('epics') },
   { keys: ['c'], label: 'New ticket', group: 'Tickets', scopes: ['page'], run: () => openNewTicket() },
   { keys: ['j'], label: 'Select next ticket', group: 'Tickets', scopes: ['page'], run: () => moveSelection(1) },
   { keys: ['k'], label: 'Select previous ticket', group: 'Tickets', scopes: ['page'], run: () => moveSelection(-1) },

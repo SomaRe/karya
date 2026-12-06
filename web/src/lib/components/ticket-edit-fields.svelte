@@ -1,30 +1,30 @@
 <script lang="ts">
   import FlagIcon from '@lucide/svelte/icons/flag'
-  import AreaPicker from '$lib/components/area-picker.svelte'
+  import EpicPicker from '$lib/components/epic-picker.svelte'
   import OptionSelect from '$lib/components/option-select.svelte'
   import StatusBadge from '$lib/components/status-badge.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
   import * as Select from '$lib/components/ui/select/index.js'
-  import type { Area, Status, Ticket, TicketPatch } from '$lib/api'
+  import type { Epic, Status, Ticket, TicketPatch } from '$lib/api'
   import { priorities, priorityLabel, priorityText, statuses, types } from '$lib/meta'
   import { cn } from '$lib/utils'
 
   let {
     ticket,
-    areas,
+    epics,
     saving,
     save,
     oncancel,
   }: {
     ticket: Ticket
-    areas: Area[]
+    epics: Epic[]
     saving: boolean
     save: (patch: TicketPatch) => Promise<boolean>
     /** Cancelling needs a reason, which the panel asks for. */
     oncancel: () => void
   } = $props()
 
-  const areaSlug = $derived(areas.find((a) => a.id === ticket.area_id)?.slug ?? '')
+  const epicSlug = $derived(epics.find((e) => e.id === ticket.epic_id)?.slug ?? '')
 
   function pickStatus(value: string) {
     if (value === ticket.status) return
@@ -56,7 +56,9 @@
     class={cn('text-xs', priorityText[ticket.priority])}
   />
   <OptionSelect label="Type" value={ticket.type} options={types} onchange={(type) => save({ type })} disabled={saving} class="text-xs" />
-  <AreaPicker project={ticket.key.slice(0, ticket.key.lastIndexOf('-'))} {areas} value={areaSlug} onchange={(area) => save({ area })} disabled={saving} class="text-xs" />
+  {#if epicSlug}
+    <EpicPicker {epics} value={epicSlug} onchange={(epic) => save({ epic })} disabled={saving} class="text-xs" />
+  {/if}
   <Button
     size="sm"
     variant={ticket.flagged ? 'destructive' : 'outline'}

@@ -4,11 +4,16 @@
   import ThemeToggle from '$lib/components/theme-toggle.svelte'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
-  import type { Project } from '$lib/api'
+  import type { Epic, Project } from '$lib/api'
+  import { progressOf, sortEpics } from '$lib/meta'
   import { router } from '$lib/router.svelte'
   import { openNewProject } from '$lib/ui-state.svelte'
 
-  let { projects, loading }: { projects: Project[]; loading: boolean } = $props()
+  let { projects, loading, epics = [] }: { projects: Project[]; loading: boolean; epics?: Epic[] } = $props()
+
+  // The current project's open epics, under it; the Epics view lists the rest.
+  const SHOWN = 8
+  const openEpics = $derived(sortEpics(epics.filter((e) => e.status === 'open')))
 
   const sidebar = Sidebar.useSidebar()
 </script>
@@ -62,7 +67,7 @@
                 <Sidebar.MenuButton isActive={router.route.project === project.key}>
                   {#snippet child({ props })}
                     <a
-                      href={router.href({ project: project.key, ticket: null, filters: { ...router.route.filters, area: '' } })}
+                      href={router.href({ project: project.key, ticket: null, epic: null, filters: { ...router.route.filters, epic: '' } })}
                       {...props}
                       onclick={() => sidebar.setOpenMobile(false)}
                     >
@@ -71,6 +76,39 @@
                     </a>
                   {/snippet}
                 </Sidebar.MenuButton>
+                {#if router.route.project === project.key && openEpics.length}
+                  <Sidebar.MenuSub aria-label="Epics of {project.name}">
+                    {#each openEpics.slice(0, SHOWN) as epic (epic.slug)}
+                      {@const counts = progressOf(epic.progress)}
+                      <Sidebar.MenuSubItem>
+                        <Sidebar.MenuSubButton isActive={router.route.epic === epic.slug}>
+                          {#snippet child({ props })}
+                            <a
+                              href={router.href(router.epicRoute(project.key, epic.slug))}
+                              {...props}
+                              data-sidebar-epic={epic.slug}
+                              onclick={() => sidebar.setOpenMobile(false)}
+                            >
+                              <span class="truncate">{epic.name}</span>
+                              <span class="text-muted-foreground ml-auto text-[0.6875rem] tabular-nums">{counts.done}/{counts.of}</span>
+                            </a>
+                          {/snippet}
+                        </Sidebar.MenuSubButton>
+                      </Sidebar.MenuSubItem>
+                    {/each}
+                    {#if openEpics.length > SHOWN}
+                      <Sidebar.MenuSubItem>
+                        <Sidebar.MenuSubButton>
+                          {#snippet child({ props })}
+                            <a href={router.href(router.epicRoute(project.key, null))} {...props} onclick={() => sidebar.setOpenMobile(false)}>
+                              <span class="text-muted-foreground">All {openEpics.length} epics…</span>
+                            </a>
+                          {/snippet}
+                        </Sidebar.MenuSubButton>
+                      </Sidebar.MenuSubItem>
+                    {/if}
+                  </Sidebar.MenuSub>
+                {/if}
               </Sidebar.MenuItem>
             {:else}
               <p class="text-muted-foreground px-2 text-sm">No projects yet.</p>

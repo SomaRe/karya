@@ -1,4 +1,4 @@
-import type { Priority, Status, TicketType } from './api'
+import type { Epic, EpicProgress, Priority, Status, TicketType } from './api'
 
 export const statuses: { value: Status; label: string }[] = [
   { value: 'backlog', label: 'Backlog' },
@@ -63,4 +63,24 @@ export function timeAgo(value: string, now = Date.now()): string {
     if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
   }
   return 'just now'
+}
+
+/** The slug of every project's built-in epic; it can't be renamed or marked done. */
+export const MISC = 'misc'
+
+/** Name order, with Misc last. */
+export const sortEpics = <T extends Epic>(epics: T[]): T[] =>
+  [...epics].sort((a, b) => Number(a.slug === MISC) - Number(b.slug === MISC) || a.name.localeCompare(b.name))
+
+/** Done out of the tickets that count: cancelled ones are neither progress nor work left. */
+export const progressOf = (p: EpicProgress) => ({ done: p.done, of: p.total - p.cancelled })
+
+/** The first non-empty line of a markdown text, as plain text. */
+export function firstLine(markdown: string): string {
+  const line = markdown.split('\n').find((l) => l.trim()) ?? ''
+  return line
+    .replace(/^\s*(#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '')
+    .replace(/[*_`]/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .trim()
 }

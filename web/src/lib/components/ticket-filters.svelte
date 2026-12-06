@@ -8,25 +8,26 @@
   import { Input } from '$lib/components/ui/input/index.js'
   import * as Popover from '$lib/components/ui/popover/index.js'
   import * as Select from '$lib/components/ui/select/index.js'
-  import type { Area } from '$lib/api'
+  import type { Epic } from '$lib/api'
   import { IsMobile } from '$lib/hooks/is-mobile.svelte'
-  import { priorities, statuses, types } from '$lib/meta'
-  import { defaultFilters, router, type Filters } from '$lib/router.svelte'
+  import { priorities, sortEpics, statuses, types } from '$lib/meta'
+  import { defaultsFor, router, type Filters } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
-  // The board shows every status as a column, so it hides the status filter.
-  let { areas, hideStatus = false }: { areas: Area[]; hideStatus?: boolean } = $props()
+  // The board shows every status as a column, so it hides the status filter; an epic's page hides the epic filter.
+  let { epics, hideStatus = false, hideEpic = false }: { epics: Epic[]; hideStatus?: boolean; hideEpic?: boolean } = $props()
 
   // bits-ui selects cannot hold an empty value, so "any" stands for an unset filter.
   const ANY = 'any'
   const filters = $derived(router.route.filters)
+  const defaultFilters = $derived(defaultsFor(router.route.epic))
 
   const statusOptions = [
     { value: 'open', label: 'Open' },
     { value: 'all', label: 'All statuses' },
     ...statuses,
   ]
-  const areaOptions = $derived([{ value: ANY, label: 'All areas' }, ...areas.map((a) => ({ value: a.slug, label: a.name }))])
+  const epicOptions = $derived([{ value: ANY, label: 'All epics' }, ...sortEpics(epics).map((e) => ({ value: e.slug, label: e.name }))])
   const typeOptions = [{ value: ANY, label: 'All types' }, ...types]
   const priorityOptions = [{ value: ANY, label: 'All priorities' }, ...priorities]
   const flaggedOptions = [
@@ -38,7 +39,7 @@
   type SelectKey = Exclude<keyof Filters, 'search'>
   const selects: { key: SelectKey; options: () => { value: string; label: string }[]; label: string }[] = [
     { key: 'status', options: () => statusOptions, label: 'Status' },
-    { key: 'area', options: () => areaOptions, label: 'Area' },
+    { key: 'epic', options: () => epicOptions, label: 'Epic' },
     { key: 'type', options: () => typeOptions, label: 'Type' },
     { key: 'priority', options: () => priorityOptions, label: 'Priority' },
     { key: 'flagged', options: () => flaggedOptions, label: 'Flagged' },
@@ -70,13 +71,13 @@
   // Phones keep the selects behind a button that counts the filters in use.
   const mobile = new IsMobile()
   const shownSelects = $derived(
-    selects.filter((s) => (s.key !== 'area' || areas.length) && (s.key !== 'status' || !hideStatus)),
+    selects.filter((s) => (s.key !== 'epic' || (epics.length && !hideEpic)) && (s.key !== 'status' || !hideStatus)),
   )
   const activeCount = $derived(shownSelects.filter((s) => filters[s.key] !== defaultFilters[s.key]).length)
 
   const isDefault = $derived(
     (Object.keys(defaultFilters) as (keyof Filters)[]).every(
-      (k) => filters[k] === defaultFilters[k] || (k === 'status' && hideStatus),
+      (k) => filters[k] === defaultFilters[k] || (k === 'status' && hideStatus) || (k === 'epic' && hideEpic),
     ),
   )
 </script>

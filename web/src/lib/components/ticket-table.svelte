@@ -3,14 +3,14 @@
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import * as Table from '$lib/components/ui/table/index.js'
   import StatusBadge from '$lib/components/status-badge.svelte'
-  import type { Area, Ticket } from '$lib/api'
+  import type { Epic, Ticket } from '$lib/api'
   import { formatDate, priorityLabel, priorityText, timeAgo, typeLabel } from '$lib/meta'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
 
-  let { tickets, areas, loading }: { tickets: Ticket[]; areas: Area[]; loading: boolean } = $props()
+  let { tickets, epics, loading }: { tickets: Ticket[]; epics: Epic[]; loading: boolean } = $props()
 
-  const areaName = $derived(new Map(areas.map((a) => [a.id, a.name])))
+  const epicName = $derived(new Map(epics.map((e) => [e.id, e.name])))
   const open = (key: string) => router.go({ ticket: key })
 </script>
 
@@ -23,8 +23,8 @@
         <Table.Head class="hidden w-32 sm:table-cell">Status</Table.Head>
         <Table.Head class="hidden w-24 md:table-cell">Priority</Table.Head>
         <Table.Head class="hidden w-20 lg:table-cell">Type</Table.Head>
-        {#if areas.length}
-          <Table.Head class="hidden w-36 xl:table-cell">Area</Table.Head>
+        {#if epics.length}
+          <Table.Head class="hidden w-36 xl:table-cell">Epic</Table.Head>
         {/if}
         <Table.Head class="hidden w-32 text-right md:table-cell">Updated</Table.Head>
       </Table.Row>
@@ -79,9 +79,9 @@
               {priorityLabel(ticket.priority)}
             </Table.Cell>
             <Table.Cell class="hidden lg:table-cell">{typeLabel(ticket.type)}</Table.Cell>
-            {#if areas.length}
+            {#if epics.length}
               <Table.Cell class="hidden truncate xl:table-cell">
-                {ticket.area_id ? (areaName.get(ticket.area_id) ?? '') : ''}
+                {epicName.get(ticket.epic_id) ?? ''}
               </Table.Cell>
             {/if}
             <Table.Cell class="text-muted-foreground hidden text-right text-xs md:table-cell" title={formatDate(ticket.updated_at)}>

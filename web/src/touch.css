@@ -15,6 +15,7 @@
   [data-slot='select-item'],
   [data-slot='command-item'],
   [data-sidebar='menu-button'],
+  [data-sidebar='menu-sub-button'],
   [data-slot='sheet-content'] ul > li > a {
     min-height: 2.5rem;
   }

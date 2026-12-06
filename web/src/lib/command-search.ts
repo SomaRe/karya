@@ -26,7 +26,7 @@ export interface Section {
   commands: Command[]
 }
 
-const order: Command['group'][] = ['Actions', 'Projects', 'Tickets']
+const order: Command['group'][] = ['Actions', 'Projects', 'Epics', 'Tickets']
 
 /**
  * Matching commands by group, the group holding the best match first. Equal
