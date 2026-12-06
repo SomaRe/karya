@@ -19,8 +19,12 @@ Run `make test` after Go changes. After `web/` changes, run `npm run check`, `ma
 ## Target Model
 
 ```
-Project -> Area -> Ticket
+Project -> Epic -> Ticket -> Note
 ```
+
+- An epic is a finite piece of related work in one project: name, fixed slug, markdown description (goal and what finished means), status `open`/`done`, ticket `progress`. Every ticket belongs to exactly one epic.
+- Every project has a built-in `misc` epic (small work that belongs to no larger effort); it cannot be deleted, renamed or marked done.
+- An epic can be marked done only when none of its tickets is in backlog, in-progress or review. Nothing can be created in, moved into or reopened inside a done epic; a new goal in the same part of a product is a new epic.
 
 - Project keys are uppercase alphanumeric, for example `KARYA`.
 - Ticket keys are `<PROJECT_KEY>-<number>`, for example `KARYA-42`.
@@ -29,15 +33,15 @@ Project -> Area -> Ticket
 - Ticket type: `task`, `bug`, `spike`.
 - Ticket updates may use `--revision` for optimistic conflict protection.
 
-Run `karya use <PROJECT_KEY>` to associate a project root. Area and Ticket operations use the nearest associated ancestor unless `--project <PROJECT_KEY>` explicitly overrides it for one command. Commands that return a resource or collection support `--json`. Tickets support creation-only parents, revision-safe Area moves, cancellation reasons, and append-only timestamped Notes through `ticket note add/list`.
+Run `karya use <PROJECT_KEY>` to associate a project root. Epic and Ticket operations use the nearest associated ancestor unless `--project <PROJECT_KEY>` explicitly overrides it for one command. Commands that return a resource or collection support `--json`. Tickets support creation-only parents, revision-safe epic moves, cancellation reasons, and append-only timestamped Notes through `ticket note add/list`.
 
 ## Agent Rules
 
 - Never write to, query for mutation through, or otherwise modify `~/.config/karya/karya.db` directly. Use the CLI.
-- Before any mutation, discover the project and list or get the relevant Area or Ticket. Use `--json` for machine-readable discovery.
+- Before any mutation, discover the project and list or get the relevant Epic or Ticket. Before creating a ticket, list the project's epics and pick the right open one or create one with a description; use `misc` only for small unrelated work. Use `--json` for machine-readable discovery.
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
-- The UI and HTTP API are for the user; agents never write through them. Writes (create project, area, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
+- The UI and HTTP API are for the user; agents never write through them. Writes (create project, epic, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
 - MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
 
 ## Target Layout
@@ -48,7 +52,7 @@ The implementation uses this layout:
 karya/
 ├── main.go                    # entry point
 ├── Makefile                   # build, test, install, clean
-├── cmd/                       # Cobra root, project, area, ticket, and serve commands
+├── cmd/                       # Cobra root, project, epic, ticket, and serve commands
 ├── cmd/web/                   # built UI (output of `make web`, committed, embedded; never edit by hand)
 ├── web/                       # UI source: Svelte 5 + Vite + TS, Tailwind v4, shadcn-svelte
 └── internal/

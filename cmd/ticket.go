@@ -59,8 +59,12 @@ var ticketNoteCmd = &cobra.Command{
 
 var ticketCreateCmd = &cobra.Command{
 	Use:   "create <title>",
-	Short: "Create a ticket",
-	Args:  cobra.ExactArgs(1),
+	Short: "Create a ticket in an epic",
+	Long: `Create a ticket. --epic is required and must name an open epic of the
+project; use "karya epic list" to see them. Use "misc" only for small work that
+belongs to no larger effort.`,
+	Example: `  karya ticket create "Repair replay ordering" --epic sync-engine --type bug --priority high`,
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := service.TicketCreateInput{ProjectKey: flagString(cmd, "project"), EpicSlug: flagString(cmd, "epic"), ParentKey: flagString(cmd, "parent"), Title: args[0], Description: flagString(cmd, "description"), Type: domain.TicketType(flagString(cmd, "type")), Priority: domain.Priority(flagString(cmd, "priority"))}
 		svc, err := serviceFor(cmd)
@@ -145,7 +149,11 @@ var ticketGetCmd = &cobra.Command{
 var ticketUpdateCmd = &cobra.Command{
 	Use:   "update <key>",
 	Short: "Update a ticket",
-	Args:  cobra.ExactArgs(1),
+	Long: `Change a ticket. Only the flags you pass change. Pass the revision from your
+latest read with --revision; a stale revision is a conflict. --epic moves the
+ticket to another open epic. Tickets cannot be reopened inside a done epic.`,
+	Example: `  karya ticket update KARYA-42 --epic client --revision 4`,
+	Args:    cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := service.TicketUpdateInput{ProjectKey: flagString(cmd, "project"), Key: args[0]}
 		if cmd.Flags().Changed("title") {

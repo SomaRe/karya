@@ -78,7 +78,10 @@ func TestClientsReceiveTheGuide(t *testing.T) {
 	if got != instructions {
 		t.Fatalf("instructions = %q", got)
 	}
-	for _, want := range []string{"list_projects", "update_ticket", "revision", "add_note", "cancelled"} {
+	if strings.Contains(strings.ToLower(got), "area") {
+		t.Error("guide still mentions areas")
+	}
+	for _, want := range []string{"list_projects", "update_ticket", "revision", "add_note", "cancelled", "list_epics", "create_epic", "update_epic", "misc", "what finished means", "new epic", "done"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("guide does not mention %q", want)
 		}
@@ -98,7 +101,7 @@ func TestToolsHaveNoDelete(t *testing.T) {
 			t.Errorf("unexpected destructive tool %q", tool.Name)
 		}
 	}
-	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note"} {
+	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note", "list_epics", "get_epic", "create_epic", "update_epic"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("missing tool %q in %v", want, names)
 		}
@@ -211,6 +214,114 @@ func TestTicketLifecycleAndRevisionConflict(t *testing.T) {
 	}
 	if len(tickets) != 1 || tickets[0].Key != "APP-1" {
 		t.Fatalf("list_tickets = %+v", tickets)
+	}
+}
+
+func TestEpicTools(t *testing.T) {
+	session := connect(t, testServer(t).URL)
+	type epic struct {
+		Slug        string `json:"slug"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Status      string `json:"status"`
+		Progress    struct {
+			Total int `json:"total"`
+			Open  int `json:"open"`
+		} `json:"progress"`
+	}
+	if msg := call(t, session, "create_project", map[string]any{"key": "APP", "name": "App"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+
+	var created epic
+	if msg := call(t, session, "create_epic", map[string]any{"project": "APP", "name": "Offline mode", "description": "Goal: works offline. Done when sync passes."}, &created); msg != "" {
+		t.Fatal(msg)
+	}
+	if created.Slug != "offline-mode" || created.Status != "open" || created.Description != "Goal: works offline. Done when sync passes." {
+		t.Fatalf("created = %+v", created)
+	}
+	var got epic
+	if msg := call(t, session, "get_epic", map[string]any{"project": "APP", "epic": "offline-mode"}, &got); msg != "" || got.Description != created.Description {
+		t.Fatalf("get_epic: %q %+v", msg, got)
+	}
+	if msg := call(t, session, "get_epic", map[string]any{"project": "APP", "epic": "nope"}, nil); !strings.Contains(msg, "not found") {
+		t.Fatalf("unknown epic error = %q", msg)
+	}
+
+	var ticket struct {
+		Revision int64 `json:"revision"`
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Cache", "epic": "offline-mode"}, &ticket); msg != "" {
+		t.Fatal(msg)
+	}
+
+	// Edit the description and name; only passed fields change.
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "description": "Reworded"}, &got); msg != "" || got.Description != "Reworded" || got.Name != "Offline mode" {
+		t.Fatalf("update description: %q %+v", msg, got)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "name": "Offline"}, &got); msg != "" || got.Name != "Offline" || got.Description != "Reworded" {
+		t.Fatalf("update name: %q %+v", msg, got)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode"}, nil); !strings.Contains(msg, "at least one") {
+		t.Fatalf("empty update error = %q", msg)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "status": "finished"}, nil); !strings.Contains(msg, "invalid") {
+		t.Fatalf("bad status error = %q", msg)
+	}
+
+	// An open ticket blocks done.
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "status": "done"}, nil); !strings.Contains(msg, "open ticket") {
+		t.Fatalf("done with open ticket error = %q", msg)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": ticket.Revision, "status": "done"}, nil); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "status": "done"}, &got); msg != "" || got.Status != "done" {
+		t.Fatalf("mark done: %q %+v", msg, got)
+	}
+
+	// list_epics hides done epics unless asked.
+	var listed []epic
+	if msg := call(t, session, "list_epics", map[string]any{"project": "APP"}, &listed); msg != "" || len(listed) != 1 || listed[0].Slug != "misc" {
+		t.Fatalf("default list_epics: %q %+v", msg, listed)
+	}
+	if msg := call(t, session, "list_epics", map[string]any{"project": "APP", "include_done": true}, &listed); msg != "" || len(listed) != 2 || listed[0].Slug != "misc" && listed[1].Slug != "misc" {
+		t.Fatalf("list_epics include_done: %q %+v", msg, listed)
+	}
+	// get_epic still finds a done epic.
+	if msg := call(t, session, "get_epic", map[string]any{"project": "APP", "epic": "offline-mode"}, &got); msg != "" || got.Status != "done" {
+		t.Fatalf("get done epic: %q %+v", msg, got)
+	}
+
+	// A done epic takes no tickets and tickets cannot move or reopen into it.
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "More", "epic": "offline-mode"}, nil); !strings.Contains(msg, "done") {
+		t.Fatalf("create in done epic error = %q", msg)
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Misc work", "epic": "misc"}, &ticket); msg != "" {
+		t.Fatal(msg)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-2", "revision": ticket.Revision, "epic": "offline-mode"}, nil); !strings.Contains(msg, "done") {
+		t.Fatalf("move into done epic error = %q", msg)
+	}
+	if msg := call(t, session, "update_ticket", map[string]any{"key": "APP-1", "revision": 2, "status": "backlog"}, nil); !strings.Contains(msg, "done") {
+		t.Fatalf("reopen in done epic error = %q", msg)
+	}
+	if msg := call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "No epic", "epic": ""}, nil); !strings.Contains(msg, "misc") || strings.Contains(msg, "offline-mode") {
+		t.Fatalf("missing epic error should list only open epics: %q", msg)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "offline-mode", "status": "open"}, &got); msg != "" || got.Status != "open" {
+		t.Fatalf("reopen epic: %q %+v", msg, got)
+	}
+
+	// misc is protected, but its description can change.
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "misc", "name": "Other"}, nil); !strings.Contains(msg, "built in") {
+		t.Fatalf("rename misc error = %q", msg)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "misc", "status": "done"}, nil); !strings.Contains(msg, "built in") {
+		t.Fatalf("mark misc done error = %q", msg)
+	}
+	if msg := call(t, session, "update_epic", map[string]any{"project": "APP", "epic": "misc", "description": "Small stuff"}, &got); msg != "" || got.Description != "Small stuff" {
+		t.Fatalf("misc description: %q %+v", msg, got)
 	}
 }
 
