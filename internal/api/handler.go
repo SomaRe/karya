@@ -174,6 +174,9 @@ func (h *Handler) listTickets(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, err)
 		return
 	}
+	if tickets == nil {
+		tickets = []domain.Ticket{} // an empty list, not null: a new epic has no tickets
+	}
 	writeJSON(w, http.StatusOK, tickets)
 }
 
@@ -197,6 +200,9 @@ func (h *Handler) ticketRoute(w http.ResponseWriter, r *http.Request, route stri
 		if err != nil {
 			writeServiceError(w, err)
 			return
+		}
+		if notes == nil {
+			notes = []domain.TicketNote{}
 		}
 		writeJSON(w, http.StatusOK, notes)
 		return

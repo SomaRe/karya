@@ -474,3 +474,14 @@ func TestMethodsNotAllowed(t *testing.T) {
 		t.Fatalf("ticket = %+v, %v", got, err)
 	}
 }
+
+// Lists are JSON arrays even when empty, so the UI can always iterate them.
+func TestEmptyListsAreArrays(t *testing.T) {
+	h, _ := seed(t)
+	for _, target := range []string{"/api/v1/tickets?project=APP&epic=api", "/api/v1/tickets/APP-1/notes?project=APP"} {
+		recorder := send(t, h, http.MethodGet, target, ``, nil)
+		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "[]" {
+			t.Fatalf("%s = %d %q", target, recorder.Code, recorder.Body.String())
+		}
+	}
+}
