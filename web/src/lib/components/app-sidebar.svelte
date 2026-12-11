@@ -3,6 +3,7 @@
   import HouseIcon from '@lucide/svelte/icons/house'
   import PlusIcon from '@lucide/svelte/icons/plus'
   import ProjectBadge from '$lib/components/project-badge.svelte'
+  import SidebarResizer from '$lib/components/sidebar-resizer.svelte'
   import ThemeToggle from '$lib/components/theme-toggle.svelte'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
@@ -38,9 +39,9 @@
           {...props}
           onclick={() => sidebar.setOpenMobile(false)}
         >
-          <span class={['min-w-0 flex-1 truncate', project.status === 'abandoned' && 'opacity-60']} title={project.name}>{project.name}</span>
-          <ProjectBadge status={project.status} />
+          <span class={['min-w-0 truncate', project.status === 'abandoned' && 'opacity-60']} title={project.name}>{project.name}</span>
           <span class="text-muted-foreground shrink-0 font-mono text-[0.6875rem]">{project.key}</span>
+          <ProjectBadge status={project.status} class="ml-auto" />
         </a>
       {/snippet}
     </Sidebar.MenuButton>
@@ -173,4 +174,5 @@
     <p class="text-muted-foreground px-2 text-xs">Create and edit here. Deleting is done with the CLI.</p>
     <ThemeToggle />
   </Sidebar.Footer>
+  <SidebarResizer />
 </Sidebar.Root>

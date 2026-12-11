@@ -25,6 +25,7 @@
   import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
   import { openNewTicket } from '$lib/ui-state.svelte'
+  import { sidebarWidth } from '$lib/sidebar-width.svelte'
   import { theme } from '$lib/theme.svelte'
 
   let projects = $state<Project[]>([])
@@ -113,7 +114,8 @@
   })
 </script>
 
-<Sidebar.Provider>
+<!-- Never more than half the window, whatever width was chosen. -->
+<Sidebar.Provider style="--sidebar-width: min({sidebarWidth.value}px, 50vw)" data-sidebar-dragging={sidebarWidth.dragging || undefined}>
   <AppSidebar {projects} loading={projectsLoading} {epics} />
   <Sidebar.Inset class="min-w-0">
     <header class="bg-background/95 sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b px-4 backdrop-blur">

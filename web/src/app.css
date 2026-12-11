@@ -182,3 +182,8 @@
 .markdown hr {
 	@apply my-4;
 }
+
+/* The sidebar follows the pointer while its edge is dragged, but still slides when the drag closes it. */
+[data-sidebar-dragging] [data-slot='sidebar'][data-state='expanded'] :is([data-slot='sidebar-gap'], [data-slot='sidebar-container']) {
+  transition: none;
+}
