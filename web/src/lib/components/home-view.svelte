@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
   import ProjectBadge from '$lib/components/project-badge.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
@@ -6,6 +7,7 @@
   import TicketCard from '$lib/components/ticket-card.svelte'
   import { api, isAbort, type Project, type ProjectEpic, type Ticket } from '$lib/api'
   import { isInactive, MISC, sortEpics, statusDot } from '$lib/meta'
+  import { loadFailed } from '$lib/live.svelte'
   import { changes } from '$lib/mutations.svelte'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
@@ -23,9 +25,9 @@
   // The API lists one project at a time; there are few enough projects to ask each in parallel.
   $effect(() => {
     if (!projects.length) return
-    void changes.version // reload after a write made from the panel or a dialog
+    void changes.version // reload after a write, here or elsewhere
     const controller = new AbortController()
-    loading = !allTickets.length
+    loading = untrack(() => !allTickets.length)
     Promise.all([Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal))), api.allEpics('open', controller.signal)])
       .then(([lists, epics]) => {
         allTickets = lists.flat()
@@ -33,7 +35,7 @@
         error = null
       })
       .catch((e) => {
-        if (!isAbort(e)) error = e instanceof Error ? e.message : String(e)
+        if (!isAbort(e)) error = loadFailed(e, allTickets.length > 0)
       })
       .finally(() => {
         if (!controller.signal.aborted) loading = false

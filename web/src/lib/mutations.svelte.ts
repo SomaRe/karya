@@ -4,14 +4,19 @@ import { projectStatusLabel, statusLabel } from './meta'
 import { projectOf } from './router.svelte'
 
 /**
- * Bumped after every write attempt, successful or not. Views read it in their
+ * Bumped after every write attempt, successful or not, and when something changed
+ * elsewhere (see live.svelte.ts). Views read it in their
  * loading effects, so they reload and pick up the change (or, after a conflict,
  * whatever changed elsewhere).
  */
 export const changes = $state({ version: 0 })
 
+/** How many things are going on that a reload for changes made elsewhere must wait for. */
+export const busy = { count: 0 }
+
 /** Runs a write, reports it in a toast, and reloads the views either way. Rethrows on failure. */
 async function write<T>(run: () => Promise<T>, success: (result: T) => string, failure: string, conflict?: string): Promise<T> {
+  busy.count++
   try {
     const result = await run()
     toast.success(success(result))
@@ -24,6 +29,7 @@ async function write<T>(run: () => Promise<T>, success: (result: T) => string, f
     }
     throw error
   } finally {
+    busy.count--
     changes.version++
   }
 }

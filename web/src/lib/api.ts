@@ -146,12 +146,13 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(path, init)
-  const body = await response.json().catch(() => null)
   if (!response.ok) {
+    const body = await response.json().catch(() => null)
     const message = body?.error?.message ?? `Request failed (${response.status})`
     throw new ApiError(message, response.status)
   }
-  return body as T
+  // Let this fail: a request cancelled while its answer arrives must not pass for an empty one.
+  return (await response.json()) as T
 }
 
 const get = <T>(path: string, signal?: AbortSignal) =>
@@ -168,6 +169,8 @@ const send = <T>(method: 'POST' | 'PATCH', path: string, payload: object) =>
 const enc = encodeURIComponent
 
 export const api = {
+  /** A string that differs after any change to the data, whoever made it. */
+  changes: (signal?: AbortSignal) => get<{ marker: string }>('/api/v1/changes', signal),
   projects: (signal?: AbortSignal) => get<Project[]>('/api/v1/projects', signal),
   epics: (project: string, signal?: AbortSignal) =>
     get<Epic[]>(`/api/v1/projects/${enc(project)}/epics`, signal),

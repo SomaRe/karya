@@ -49,7 +49,9 @@ const schemaVersion = 6
 // Store is a SQLite-backed Karya data store.
 type Store struct {
 	db       *sql.DB
+	path     string
 	filesDir string
+	watch    changeWatch
 }
 
 // Open creates or opens a SQLite database and migrates it to the latest schema.
@@ -73,7 +75,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	store := &Store{db: db, filesDir: filepath.Join(dir, "files")}
+	store := &Store{db: db, path: path, filesDir: filepath.Join(dir, "files")}
 	if err := store.configureAndMigrate(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -89,8 +91,11 @@ func databaseURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
 }
 
-// Close closes the underlying database connection pool.
+// Close closes the underlying database connections.
 func (s *Store) Close() error {
+	s.watch.mu.Lock()
+	s.watch.close()
+	s.watch.mu.Unlock()
 	return s.db.Close()
 }
 

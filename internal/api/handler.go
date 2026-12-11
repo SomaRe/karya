@@ -56,6 +56,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) serveAPI(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
+	case path == "/api/v1/changes":
+		h.changeMarker(w, r)
 	case path == "/api/v1/projects":
 		h.listProjects(w, r)
 	case strings.HasPrefix(path, "/api/v1/projects/"):
@@ -71,6 +73,17 @@ func (h *Handler) serveAPI(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 	}
+}
+
+// changeMarker lets a page find out cheaply whether to reload what it shows.
+func (h *Handler) changeMarker(w http.ResponseWriter, r *http.Request) {
+	marker, err := h.svc.ChangeMarker(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"marker": marker})
 }
 
 func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {

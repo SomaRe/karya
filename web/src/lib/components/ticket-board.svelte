@@ -6,7 +6,7 @@
   import TicketCard from '$lib/components/ticket-card.svelte'
   import type { Epic, Status, Ticket } from '$lib/api'
   import { statusDot, statusLabel } from '$lib/meta'
-  import { changeStatus } from '$lib/mutations.svelte'
+  import { busy, changeStatus } from '$lib/mutations.svelte'
   import { cn } from '$lib/utils'
 
   let { tickets, epics, loading }: { tickets: Ticket[]; epics: Epic[]; loading: boolean } = $props()
@@ -25,6 +25,13 @@
     // A new list from the server (after a move, or a filter change) supersedes local guesses.
     void tickets
     moved = {}
+  })
+
+  // The card being dragged must stay where it is until it is dropped.
+  $effect(() => {
+    if (!dragged) return
+    busy.count++
+    return () => void busy.count--
   })
 
   const epicName = $derived(new Map(epics.map((e) => [e.id, e.name])))
@@ -88,6 +95,9 @@
     })
   }
 </script>
+
+<!-- A press means no drag is under way, even if its end went unreported because the card went away. -->
+<svelte:window onpointerdown={dragEnd} />
 
 <!-- Phones scroll one column at a time; the next column peeks in from the right. -->
 <div class="-mx-4 overflow-x-auto px-4 pb-2 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 md:-mx-6 md:px-6">

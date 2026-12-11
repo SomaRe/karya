@@ -15,6 +15,7 @@
   import { hasFiles, pastedImages, TicketImages } from '$lib/images.svelte'
   import { formatDate, timeAgo } from '$lib/meta'
   import CancelDialog from '$lib/components/cancel-dialog.svelte'
+  import { loadFailed } from '$lib/live.svelte'
   import { changes, updateTicket } from '$lib/mutations.svelte'
   import { projectOf, router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
@@ -32,7 +33,6 @@
   const images = $derived(new TicketImages(project, key ?? ''))
   let viewing = $state<string | null>(null)
   let dropping = $state(false)
-  let loading = $state(false)
   let panel = $state<HTMLElement | null>(null)
 
   $effect(() => {
@@ -41,8 +41,6 @@
     const controller = new AbortController()
     const current = key
     const own = images
-    loading = true
-    error = null
     Promise.all([
       api.ticket(project, current, controller.signal),
       api.notes(project, current, controller.signal),
@@ -56,14 +54,14 @@
         notes = n
         children = c
         epics = e
+        error = null
       })
       .catch((e) => {
         if (isAbort(e)) return
+        const message = loadFailed(e, ticket?.key === current)
+        if (message === null) return
         ticket = null
-        error = e instanceof Error ? e.message : String(e)
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) loading = false
+        error = message
       })
     return () => controller.abort()
   })
@@ -93,6 +91,7 @@
   $effect(() => {
     void key
     viewing = null
+    error = null
   })
 
   // Images pasted or dropped anywhere but in an editor join the ticket's strip.
@@ -177,7 +176,7 @@
         {/key}
       </Sheet.Header>
 
-      <div class={cn('space-y-8 p-6 transition-opacity', loading && 'opacity-60')}>
+      <div class="space-y-8 p-6">
         {#if shown.status === 'cancelled' && shown.cancellation_reason}
           <section class="border-destructive/30 bg-destructive/5 rounded-md border p-3 text-sm">
             <span class="font-medium">Cancelled:</span>

@@ -1,5 +1,5 @@
 // Every project's tickets and epics, for the command palette. Loaded when first asked for,
-// kept afterwards, and reloaded after writes made in this page.
+// kept afterwards, and reloaded after a change made here or noticed elsewhere.
 
 import { api, type Project, type ProjectEpic, type Ticket } from './api'
 

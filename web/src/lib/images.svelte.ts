@@ -123,7 +123,8 @@ export class TicketImages implements ImageTarget {
   async #upload({ name, file, url }: Pending, failed?: (name: string) => void) {
     try {
       const created = await api.addAttachment(this.project, this.key, name, await prepare(file))
-      this.list = [...this.list, created]
+      // A reload may have listed it already.
+      this.list = [...this.list.filter((a) => a.id !== created.id), created]
       changes.version++
     } catch (error) {
       toast.error(`Couldn't add ${name}`, { description: error instanceof Error ? error.message : String(error) })

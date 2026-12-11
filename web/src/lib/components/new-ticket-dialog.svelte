@@ -12,6 +12,7 @@
   import { hasFiles, NewTicketImages, pastedImages } from '$lib/images.svelte'
   import { keepOpenForEditor } from '$lib/editor-escape'
   import { isInactive, MISC, priorities, priorityLabel, projectStatusLabel, types } from '$lib/meta'
+  import { loadFailed } from '$lib/live.svelte'
   import { changes, createTicket } from '$lib/mutations.svelte'
   import { projectOf, router } from '$lib/router.svelte'
   import { ui } from '$lib/ui-state.svelte'
@@ -80,7 +81,7 @@
   })
 
   function fail(e: unknown) {
-    if (!isAbort(e)) error = e instanceof Error ? e.message : String(e)
+    if (!isAbort(e)) error = loadFailed(e, ownEpics.length > 0) ?? error
   }
 
   function pickProject(key: string) {

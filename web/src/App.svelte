@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import LayersIcon from '@lucide/svelte/icons/layers'
   import KanbanIcon from '@lucide/svelte/icons/square-kanban'
   import ListIcon from '@lucide/svelte/icons/list'
@@ -23,6 +24,7 @@
   import { api, isAbort, type Epic, type Project, type Ticket, type TicketQuery } from '$lib/api'
   import { Toaster } from '$lib/components/ui/sonner/index.js'
   import { hasFiles } from '$lib/images.svelte'
+  import { loadFailed, startLiveUpdates } from '$lib/live.svelte'
   import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
   import { openNewTicket } from '$lib/ui-state.svelte'
@@ -36,6 +38,11 @@
   let tickets = $state<Ticket[]>([])
   let ticketsLoading = $state(false)
   let error = $state<string | null>(null)
+  // What `epics` and `tickets` were loaded for. Reloading the same thing shows no sign of loading.
+  let epicsFor = ''
+  let ticketsFor = ''
+
+  onMount(startLiveUpdates)
 
   const projectKey = $derived(router.route.project)
   const project = $derived(projects.find((p) => p.key === projectKey))
@@ -46,17 +53,22 @@
   const showEpics = $derived(view === 'epics' && !epicSlug)
 
   $effect(() => {
-    void changes.version // a project may have been created
+    void changes.version
     api
       .projects()
-      .then((list) => (projects = list))
-      .catch((e) => (error = e instanceof Error ? e.message : String(e)))
+      .then((list) => {
+        if (!projects.length) error = null
+        // Home loads everything again when it gets a new list, so only give it one that differs.
+        if (JSON.stringify(list) !== JSON.stringify(projects)) projects = list
+      })
+      .catch((e) => (error = loadFailed(e, projects.length > 0) ?? error))
       .finally(() => (projectsLoading = false))
   })
 
   $effect(() => {
     void projectKey
     epics = []
+    epicsFor = ''
   })
 
   // Reloaded after every write, which is also what keeps each epic's progress current.
@@ -64,11 +76,17 @@
     if (!projectKey) return
     void changes.version
     const controller = new AbortController()
-    epicsLoading = true
+    const wanted = projectKey
+    if (wanted !== epicsFor) epicsLoading = true
     api
       .epics(projectKey, controller.signal)
-      .then((list) => (epics = list))
-      .catch(() => {})
+      .then((list) => {
+        epics = list
+        epicsFor = wanted
+      })
+      .catch((e) => {
+        if (!isAbort(e)) loadFailed(e, true)
+      })
       .finally(() => {
         if (!controller.signal.aborted) epicsLoading = false
       })
@@ -91,18 +109,23 @@
     if (search) query.search = search
 
     const controller = new AbortController()
-    ticketsLoading = true
+    const wanted = JSON.stringify([query, statusFilter])
+    if (wanted !== ticketsFor) ticketsLoading = true
     api
       .tickets(query, controller.signal)
       .then((list) => {
         // "Open" is a UI-only view: everything not finished. The API filters one status at a time.
         tickets = statusFilter === 'open' ? list.filter((t) => t.status !== 'done' && t.status !== 'cancelled') : list
+        ticketsFor = wanted
         error = null
       })
       .catch((e) => {
         if (isAbort(e)) return
+        const message = loadFailed(e, wanted === ticketsFor)
+        if (message === null) return
         tickets = []
-        error = e instanceof Error ? e.message : String(e)
+        ticketsFor = ''
+        error = message
       })
       .finally(() => {
         if (!controller.signal.aborted) ticketsLoading = false

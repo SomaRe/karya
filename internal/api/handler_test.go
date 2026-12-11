@@ -226,3 +226,26 @@ func assertError(t *testing.T, h http.Handler, method, target string, wantStatus
 		t.Fatalf("%s %s error code = %q, want %q", method, target, response.Error.Code, wantCode)
 	}
 }
+
+func TestChangesRoute(t *testing.T) {
+	h, svc := testHandler(t)
+	marker := func() string {
+		t.Helper()
+		var got map[string]string
+		requestJSON(t, h, http.MethodGet, "/api/v1/changes", http.StatusOK, &got)
+		if got["marker"] == "" {
+			t.Fatalf("no marker in %v", got)
+		}
+		return got["marker"]
+	}
+	before := marker()
+	if again := marker(); again != before {
+		t.Fatalf("marker changed from %s to %s on its own", before, again)
+	}
+	if _, err := svc.CreateProject(context.Background(), "APP", "Application"); err != nil {
+		t.Fatal(err)
+	}
+	if after := marker(); after == before {
+		t.Fatalf("marker is still %s after a write", after)
+	}
+}

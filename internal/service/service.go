@@ -26,6 +26,12 @@ func New(store *sqlite.Store) *Service {
 	return &Service{store: store}
 }
 
+// ChangeMarker returns a string that differs after any change to the data,
+// whoever made it.
+func (s *Service) ChangeMarker(ctx context.Context) (string, error) {
+	return s.store.ChangeMarker(ctx)
+}
+
 func (s *Service) CreateProject(ctx context.Context, key, name string) (domain.Project, error) {
 	project := domain.Project{Key: domain.NormalizeProjectKey(key), Name: domain.NormalizeName(name)}
 	if err := project.Validate(); err != nil {
