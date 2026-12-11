@@ -41,6 +41,8 @@ func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
 	switch {
 	case parts[0] == "projects" && len(parts) == 1:
 		return http.MethodPost, h.createProject
+	case parts[0] == "projects" && len(parts) == 2:
+		return http.MethodPatch, func(w http.ResponseWriter, r *http.Request) { h.patchProject(w, r, parts[1]) }
 	case parts[0] == "projects" && len(parts) == 3 && parts[2] == "epics":
 		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.createEpic(w, r, parts[1]) }
 	case parts[0] == "projects" && len(parts) == 4 && parts[2] == "epics":
@@ -128,6 +130,39 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, project)
+}
+
+// projectPatch changes only the fields present.
+type projectPatch struct {
+	Status     *string `json:"status"`
+	StatusNote *string `json:"status_note"`
+}
+
+func (h *Handler) patchProject(w http.ResponseWriter, r *http.Request, projectKey string) {
+	var patch projectPatch
+	if !decodeWrite(w, r, &patch) {
+		return
+	}
+	if err := validateProjectKey(projectKey); err != nil {
+		badRequest(w, err.Error())
+		return
+	}
+	if patch.Status == nil && patch.StatusNote == nil {
+		badRequest(w, "nothing to change; pass status or status_note")
+		return
+	}
+	if patch.Status != nil {
+		if _, err := domain.ParseProjectStatus(*patch.Status); err != nil {
+			badRequest(w, err.Error())
+			return
+		}
+	}
+	project, err := h.svc.UpdateProject(r.Context(), projectKey, patch.Status, patch.StatusNote)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, project)
 }
 
 type epicCreate struct {

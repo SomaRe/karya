@@ -462,3 +462,65 @@ func createTicket(t *testing.T, store *Store, project domain.Project, epicID int
 }
 
 var timeUTC = time.UTC
+
+func TestUpdateProjectStatus(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	project := createProject(t, store, "APP", "Application")
+	createProject(t, store, "OTHER", "Other")
+	if project.Status != domain.ProjectStatusActive || project.StatusNote != "" || project.StatusChangedAt != nil {
+		t.Fatalf("new project = %+v", project)
+	}
+	update := func(status, note string) domain.Project {
+		t.Helper()
+		var u ProjectUpdate
+		if status != "-" {
+			s := domain.ProjectStatus(status)
+			u.Status = &s
+		}
+		if note != "-" {
+			u.StatusNote = &note
+		}
+		got, err := store.UpdateProject(ctx, "app", u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	check := func(got domain.Project, status domain.ProjectStatus, note string) {
+		t.Helper()
+		if got.Status != status || got.StatusNote != note {
+			t.Fatalf("got %q %q, want %q %q", got.Status, got.StatusNote, status, note)
+		}
+	}
+
+	abandoned := update("abandoned", "Replaced")
+	check(abandoned, "abandoned", "Replaced")
+	if abandoned.StatusChangedAt == nil {
+		t.Fatal("no status date")
+	}
+	// The same status, or only a note, keeps the date; an omitted note stays.
+	for _, got := range []domain.Project{update("abandoned", "-"), update("-", "Replaced by X")} {
+		if !got.StatusChangedAt.Equal(*abandoned.StatusChangedAt) {
+			t.Fatalf("status date moved: %v", got.StatusChangedAt)
+		}
+	}
+	check(update("abandoned", "-"), "abandoned", "Replaced by X")
+	// A new status without a note drops the old status's note and moves the date.
+	active := update("active", "-")
+	check(active, "active", "")
+	if !active.StatusChangedAt.After(*abandoned.StatusChangedAt) {
+		t.Fatalf("status date did not move: %v", active.StatusChangedAt)
+	}
+
+	if other, err := store.GetProject(ctx, "OTHER"); err != nil || other.Status != domain.ProjectStatusActive || other.StatusChangedAt != nil {
+		t.Fatalf("other project = %+v, %v", other, err)
+	}
+	bad := domain.ProjectStatus("archived")
+	if _, err := store.UpdateProject(ctx, "APP", ProjectUpdate{Status: &bad}); err == nil {
+		t.Fatal("database accepted an unknown status")
+	}
+	if _, err := store.UpdateProject(ctx, "NOPE", ProjectUpdate{Status: &active.Status}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown project error = %v", err)
+	}
+}

@@ -109,7 +109,7 @@ func TestRequestErrorsAndNoWrites(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	h.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/api/v1/projects/APP", nil))
-	if recorder.Code != http.StatusMethodNotAllowed || recorder.Header().Get("Allow") != "GET, HEAD" {
+	if recorder.Code != http.StatusMethodNotAllowed || recorder.Header().Get("Allow") != "GET, HEAD, PATCH" {
 		t.Fatalf("DELETE response = %d, Allow %q", recorder.Code, recorder.Header().Get("Allow"))
 	}
 	var response struct {

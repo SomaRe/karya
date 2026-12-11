@@ -46,6 +46,31 @@ func (s *Service) GetProject(ctx context.Context, key string) (domain.Project, e
 	return s.store.GetProject(ctx, key)
 }
 
+// UpdateProject changes a project's status and note. At least one must be set.
+// Changing the status without a note clears the previous status's note.
+func (s *Service) UpdateProject(ctx context.Context, key string, status, note *string) (domain.Project, error) {
+	key, err := normalizeProjectKey(key)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	if status == nil && note == nil {
+		return domain.Project{}, errors.New("project update requires a status or a note")
+	}
+	var update sqlite.ProjectUpdate
+	if status != nil {
+		parsed, err := domain.ParseProjectStatus(*status)
+		if err != nil {
+			return domain.Project{}, err
+		}
+		update.Status = &parsed
+	}
+	if note != nil {
+		trimmed := strings.TrimSpace(*note)
+		update.StatusNote = &trimmed
+	}
+	return s.store.UpdateProject(ctx, key, update)
+}
+
 func (s *Service) DeleteProject(ctx context.Context, key string) error {
 	key, err := normalizeProjectKey(key)
 	if err != nil {

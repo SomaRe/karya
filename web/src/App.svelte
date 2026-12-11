@@ -8,6 +8,7 @@
   import EpicHeader from '$lib/components/epic-header.svelte'
   import EpicsView from '$lib/components/epics-view.svelte'
   import CommandPalette from '$lib/components/command-palette.svelte'
+  import ProjectStatus from '$lib/components/project-status.svelte'
   import PaletteButton from '$lib/components/palette-button.svelte'
   import ShortcutsHelp from '$lib/components/shortcuts-help.svelte'
   import HomeView from '$lib/components/home-view.svelte'
@@ -154,6 +155,9 @@
       {/if}
 
       {#if projectKey}
+        {#if project && !epicSlug}
+          {#key project.key}<ProjectStatus {project} {epics} />{/key}
+        {/if}
         {#if showEpics}
           <EpicsView project={projectKey} {epics} loading={epicsLoading} />
         {:else}

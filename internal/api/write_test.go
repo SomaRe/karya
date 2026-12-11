@@ -148,7 +148,7 @@ func TestPatchTicketRejects(t *testing.T) {
 		})
 	}
 	// PATCH elsewhere is still not allowed; notes can only be appended.
-	for _, target := range []string{"/api/v1/projects/APP", "/api/v1/tickets/APP-1/notes?project=APP", "/api/v1/tickets?project=APP"} {
+	for _, target := range []string{"/api/v1/projects", "/api/v1/tickets/APP-1/notes?project=APP", "/api/v1/tickets?project=APP"} {
 		recorder := patch(t, h, target, good, nil)
 		if recorder.Code != http.StatusMethodNotAllowed {
 			t.Fatalf("PATCH %s = %d", target, recorder.Code)

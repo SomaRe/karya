@@ -10,7 +10,7 @@ Karya is a local project tracker for a single human and AI agents. It is a Go si
 Project -> Epic -> Ticket -> Note
 ```
 
-- A **Project** is the top-level unit of work. Its key is uppercase alphanumeric, such as `KARYA` or `APP2`.
+- A **Project** is the top-level unit of work. Its key is uppercase alphanumeric, such as `KARYA` or `APP2`. It has a status the user sets (`active`, `experiment`, `stable`, `paused` or `abandoned`), an optional status note, and the date the status last changed. The status never changes or restricts the project's Epics and Tickets.
 - An **Epic** is a finite piece of related work in one project. It has a name, a slug that is fixed after creation, a markdown description stating the goal and what finished means, a status (`open` or `done`), and `progress` counts of its tickets (`total`, `done`, `cancelled`, `open`; `open` is backlog + in-progress + review). Returning to the same part of a product with a new goal is a new Epic.
 - Every Project has a built-in `misc` Epic, created with the project, for small work that belongs to no larger effort. It cannot be deleted, renamed or marked done; its description can be edited.
 - A **Ticket** is a unit of work and belongs to exactly one Epic. Its key is `<PROJECT_KEY>-<number>`, such as `KARYA-42`.
@@ -46,7 +46,7 @@ This replaces the former filesystem/Markdown design. Directory contexts use cano
 The command groups are:
 
 ```text
-project create | list | get | delete
+project create | list | get | update | delete
 use
 epic    create | update | list | get | delete
 ticket  create | list | get | update | delete
@@ -95,7 +95,7 @@ The UI is a hash-routed Svelte app. A project has three views behind one switche
 
 With `--mcp-token-file`, `karya serve` also serves MCP over streamable HTTP at `/mcp` in stateless mode. Every request must carry `Authorization: Bearer <token>` matching a line of the token file (mode `600`, tokens of at least 32 characters, compared in constant time). Because every request is token-checked, the SDK's localhost DNS-rebinding guard is disabled so a local reverse proxy such as cloudflared can forward requests.
 
-Tools wrap the service layer one to one, so they share its validation, revision checks, and cancellation rules: `list_projects`, `create_project`, `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (ticket plus notes), `create_ticket` (`epic` required), `update_ticket` (revision required; `epic` moves the ticket), `add_note`, and `list_notes`. The server instructions tell an agent to list the project's epics before creating tickets, to pick one or create one with a goal description, to use `misc` only for small unrelated work, not to create an epic for one or two tickets, and to mark an epic done when its work is finished. Ticket tools default the project to the ticket key's prefix. No tool deletes anything; deletion remains an explicit CLI action.
+Tools wrap the service layer one to one, so they share its validation, revision checks, and cancellation rules: `list_projects`, `create_project`, `update_project` (`status`, `status_note`), `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (ticket plus notes), `create_ticket` (`epic` required), `update_ticket` (revision required; `epic` moves the ticket), `add_note`, and `list_notes`. The server instructions tell an agent to list the project's epics before creating tickets, to pick one or create one with a goal description, to use `misc` only for small unrelated work, not to create an epic for one or two tickets, and to mark an epic done when its work is finished. Ticket tools default the project to the ticket key's prefix. No tool deletes anything; deletion remains an explicit CLI action.
 
 ## Agent Safety
 

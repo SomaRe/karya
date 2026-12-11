@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import ProjectBadge from '$lib/components/project-badge.svelte'
   import StatusBadge from '$lib/components/status-badge.svelte'
   import * as Command from '$lib/components/ui/command/index.js'
   import type { Project } from '$lib/api'
@@ -28,6 +29,7 @@
     if (!palette.open) query = ''
   })
 
+  const projectByCommand = $derived(new Map(projects.map((p) => [`project-${p.key}`, p])))
   const ticketByCommand = $derived(new Map(ticketIndex.tickets.map((t) => [`ticket-${t.key}`, t])))
   const allEpics = $derived(epicCommands(ticketIndex.epics, projects))
   const epicByCommand = $derived(new Map(allEpics.map((c, i) => [c.id, ticketIndex.epics[i]])))
@@ -103,6 +105,8 @@
             {:else}
               <span class="min-w-0 flex-1 truncate">{command.label}</span>
               {#if command.group === 'Projects'}
+                {@const project = projectByCommand.get(command.id)}
+                {#if project}<ProjectBadge status={project.status} />{/if}
                 <span class="text-muted-foreground font-mono text-xs">{command.keywords[0]}</span>
               {:else if command.shortcut}
                 <Command.Shortcut class="max-sm:hidden">{command.shortcut}</Command.Shortcut>

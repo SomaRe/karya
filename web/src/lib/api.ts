@@ -4,10 +4,23 @@ export type Status = 'backlog' | 'in-progress' | 'review' | 'done' | 'cancelled'
 export type Priority = 'low' | 'medium' | 'high'
 export type TicketType = 'task' | 'bug' | 'spike'
 
+export type ProjectStatus = 'active' | 'experiment' | 'stable' | 'paused' | 'abandoned'
+
 export interface Project {
   id: number
   key: string
   name: string
+  status: ProjectStatus
+  /** Why it has this status; may be empty. */
+  status_note: string
+  /** When the status last changed; null if it never has. */
+  status_changed_at: string | null
+}
+
+/** Fields of a project edit; only those present change. */
+export interface ProjectPatch {
+  status?: ProjectStatus
+  status_note?: string
 }
 
 export type EpicStatus = 'open' | 'done'
@@ -169,6 +182,7 @@ export const api = {
   addNote: (project: string, key: string, body: string) =>
     send<Note>('POST', `/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, { body }),
   createProject: (key: string, name: string) => send<Project>('POST', '/api/v1/projects', { key, name }),
+  updateProject: (key: string, patch: ProjectPatch) => send<Project>('PATCH', `/api/v1/projects/${enc(key)}`, patch),
   createEpic: (project: string, name: string, description: string) =>
     send<Epic>('POST', `/api/v1/projects/${enc(project)}/epics`, { name, description }),
   updateEpic: (project: string, slug: string, patch: EpicPatch) =>

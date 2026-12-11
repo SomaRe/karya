@@ -1,4 +1,4 @@
-import type { Epic, EpicProgress, Priority, Status, TicketType } from './api'
+import type { Epic, EpicProgress, Priority, Project, ProjectStatus, Status, TicketType } from './api'
 
 export const statuses: { value: Status; label: string }[] = [
   { value: 'backlog', label: 'Backlog' },
@@ -72,10 +72,26 @@ export const MISC = 'misc'
 export const sortEpics = <T extends Epic>(epics: T[]): T[] =>
   [...epics].sort((a, b) => Number(a.slug === MISC) - Number(b.slug === MISC) || a.name.localeCompare(b.name))
 
-/** A project with tickets, none of them open, and no open epic but Misc. A new, empty one is not completed. */
-export const isCompleted = (epics: Epic[]) =>
-  epics.some((e) => e.progress.total > 0) &&
-  epics.every((e) => e.progress.open === 0 && (e.slug === MISC || e.status === 'done'))
+export const projectStatuses: { value: ProjectStatus; label: string; hint: string }[] = [
+  { value: 'active', label: 'Active', hint: 'You are working on it.' },
+  { value: 'experiment', label: 'Experiment', hint: 'Trying it out; it might go nowhere.' },
+  { value: 'stable', label: 'Stable', hint: 'Works and is in use, with few or no changes expected.' },
+  { value: 'paused', label: 'Paused', hint: 'You plan to come back to it.' },
+  { value: 'abandoned', label: 'Abandoned', hint: 'Stopped for good.' },
+]
+
+export const projectStatusLabel = (s: ProjectStatus) => projectStatuses.find((x) => x.value === s)?.label ?? s
+
+export const projectStatusBadge: Record<ProjectStatus, string> = {
+  active: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  experiment: 'border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-400',
+  stable: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-400',
+  paused: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400',
+  abandoned: 'border-border bg-muted text-muted-foreground',
+}
+
+/** Paused and abandoned projects stay out of the way. */
+export const isInactive = (p: Project) => p.status === 'paused' || p.status === 'abandoned'
 
 /** Done out of the tickets that count: cancelled ones are neither progress nor work left. */
 export const progressOf = (p: EpicProgress) => ({ done: p.done, of: p.total - p.cancelled })

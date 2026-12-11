@@ -44,7 +44,7 @@ var (
 	ErrEpicHasTickets = errors.New("epic has tickets")
 )
 
-const schemaVersion = 4
+const schemaVersion = 5
 
 // Store is a SQLite-backed Karya data store.
 type Store struct {
@@ -168,6 +168,17 @@ func (s *Store) configureAndMigrate(ctx context.Context) error {
 		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
 			return fmt.Errorf("set schema version: %w", err)
 		}
+		version = 4
+	}
+	if version == 4 {
+		for _, statement := range schemaV5 {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema version 5: %w", err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 5"); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
 	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
@@ -260,6 +271,13 @@ var schemaV4 = []string{
 		BEGIN SELECT RAISE(ABORT, 'ticket epic_id must not be null'); END`,
 }
 
+// schemaV5 gives projects a status with a note. Existing projects are active.
+var schemaV5 = []string{
+	`ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'experiment', 'stable', 'paused', 'abandoned'))`,
+	`ALTER TABLE projects ADD COLUMN status_note TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN status_changed_at TEXT NULL`,
+}
+
 // checkMigration verifies the migrated data inside the migration transaction,
 // so a bad migration rolls back instead of being committed.
 func checkMigration(ctx context.Context, conn *sql.Conn) error {
@@ -286,6 +304,7 @@ func (s *Store) CreateProject(ctx context.Context, project domain.Project) (doma
 	if err := project.Validate(); err != nil {
 		return domain.Project{}, err
 	}
+	project.Status, project.StatusNote, project.StatusChangedAt = domain.ProjectStatusActive, "", nil
 	now := timestamp(time.Now())
 	conn, err := beginImmediate(ctx, s.db)
 	if err != nil {
@@ -317,7 +336,7 @@ func (s *Store) CreateProject(ctx context.Context, project domain.Project) (doma
 }
 
 func (s *Store) ListProjects(ctx context.Context) ([]domain.Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, key, name FROM projects ORDER BY key ASC`)
+	rows, err := s.db.QueryContext(ctx, projectSelect+` ORDER BY key ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
@@ -338,11 +357,38 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.Project, error) {
 }
 
 func (s *Store) GetProject(ctx context.Context, key string) (domain.Project, error) {
-	project, err := scanProject(s.db.QueryRowContext(ctx, `SELECT id, key, name FROM projects WHERE key = ?`, domain.NormalizeProjectKey(key)))
+	project, err := scanProject(s.db.QueryRowContext(ctx, projectSelect+` WHERE key = ?`, domain.NormalizeProjectKey(key)))
 	if err != nil {
 		return domain.Project{}, notFound(err, "project")
 	}
 	return project, nil
+}
+
+// ProjectUpdate lists the project fields to change; nil leaves a field alone.
+type ProjectUpdate struct {
+	Status     *domain.ProjectStatus
+	StatusNote *string
+}
+
+// UpdateProject changes a project's status and its note. A note explains the
+// status it was written for, so changing the status without giving a note
+// clears the old one.
+func (s *Store) UpdateProject(ctx context.Context, key string, update ProjectUpdate) (domain.Project, error) {
+	key = domain.NormalizeProjectKey(key)
+	now := timestamp(time.Now())
+	result, err := s.db.ExecContext(ctx, `UPDATE projects SET
+		status_note = CASE WHEN ?2 IS NOT NULL THEN ?2 WHEN ?1 <> status THEN '' ELSE status_note END,
+		status_changed_at = CASE WHEN ?1 <> status THEN ?3 ELSE status_changed_at END,
+		status = COALESCE(?1, status),
+		updated_at = ?3
+		WHERE key = ?4`, update.Status, update.StatusNote, now, key)
+	if err != nil {
+		return domain.Project{}, classifyError(err)
+	}
+	if err := requireAffected(result, "project"); err != nil {
+		return domain.Project{}, err
+	}
+	return s.GetProject(ctx, key)
 }
 
 // DeleteProject removes a project. The built-in misc epic goes with it, but a
@@ -896,10 +942,20 @@ type rowScanner interface {
 	Scan(...any) error
 }
 
+const projectSelect = `SELECT id, key, name, status, status_note, status_changed_at FROM projects`
+
 func scanProject(row rowScanner) (domain.Project, error) {
 	var project domain.Project
-	if err := row.Scan(&project.ID, &project.Key, &project.Name); err != nil {
+	var changedAt sql.NullString
+	if err := row.Scan(&project.ID, &project.Key, &project.Name, &project.Status, &project.StatusNote, &changedAt); err != nil {
 		return domain.Project{}, fmt.Errorf("scan project: %w", err)
+	}
+	if changedAt.Valid {
+		at, err := time.Parse(time.RFC3339Nano, changedAt.String)
+		if err != nil {
+			return domain.Project{}, fmt.Errorf("parse project status time: %w", err)
+		}
+		project.StatusChangedAt = &at
 	}
 	return project, nil
 }

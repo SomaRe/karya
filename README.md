@@ -7,6 +7,7 @@ Karya is a project tracker for one person and their AI agents. It uses a SQLite-
 - Database: `~/.config/karya/karya.db`
 - Hierarchy: `Project -> Epic -> Ticket -> Note`. An epic is a finite piece of related work in one project, with a description (the goal and what finished means) and a status, `open` or `done`. Every ticket belongs to exactly one epic, and every project has a built-in `misc` epic for small work that belongs to no larger effort; it cannot be deleted, renamed or marked done.
 - Project keys: uppercase alphanumeric, for example `KARYA` or `APP2`
+- Project status, set by the user and never computed, with an optional note and the date it was set: `active` (default), `experiment`, `stable`, `paused`, `abandoned`. It affects only how the project is shown; its epics and tickets are untouched. Changing the status without a note clears the old note.
 - Ticket keys: `<PROJECT_KEY>-<number>`, for example `KARYA-42`
 - No migration or backward compatibility: the SQLite implementation does not read, import, or preserve the former filesystem layout.
 - Agents write through the CLI or the MCP endpoint. The user can also create and edit in the web UI. Only the CLI deletes.
@@ -27,6 +28,7 @@ Every command that returns a resource or collection accepts `--json` for machine
 karya project create <name> --key <PROJECT_KEY> [--json]
 karya project list [--json]
 karya project get <PROJECT_KEY> [--json]
+karya project update <PROJECT_KEY> [--status active|experiment|stable|paused|abandoned] [--note <text>] [--json]
 karya project delete <PROJECT_KEY> --yes
 karya use <PROJECT_KEY> [--json]
 
@@ -93,7 +95,7 @@ cd web && npm run dev
 cd web && npm run check   # svelte-check + tsc
 ```
 
-Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the last view chosen is remembered. A third view, Epics (`#/KARYA/epics`), lists the project's epics with a progress bar each (done out of total, cancelled left out), Misc last and done epics behind a "Show done" toggle. An epic page (`#/KARYA/epic/<slug>`) shows its status, progress and editable markdown description above its tickets as a list or board, with Rename, Mark done and Reopen (not for Misc); the server's refusal to mark an epic done while tickets are open is shown as a toast. The sidebar lists the current project's open epics; projects with tickets but nothing open (no open ticket, no open epic besides Misc) move to a greyed "Completed" group at the bottom, closed by default. Home has an "Active epics" section for open epics with work in progress or in review. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&epic=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
+Views: Home (`#/`) shows every project with its open/active/flagged counts, then flagged, in-progress and in-review tickets across projects and the most recently updated ones. A project (`#/KARYA`) has a list view and a board (`?view=board`, columns backlog / in-progress / review / done, cancelled collapsed) where dragging a card to another column changes its status (dropping on Cancelled asks for a reason); the last view chosen is remembered. A third view, Epics (`#/KARYA/epics`), lists the project's epics with a progress bar each (done out of total, cancelled left out), Misc last and done epics behind a "Show done" toggle. An epic page (`#/KARYA/epic/<slug>`) shows its status, progress and editable markdown description above its tickets as a list or board, with Rename, Mark done and Reopen (not for Misc); the server's refusal to mark an epic done while tickets are open is shown as a toast. The sidebar lists the current project's open epics; projects are grouped by status, each with a badge: active and experiment under Projects, then Stable, then an "Inactive" group (paused and abandoned) at the bottom, closed by default. A project page starts with its status, note and date, and Edit changes them. Home leaves out the tickets and epics of inactive projects, whose cards sit behind a "Show inactive" toggle. Home has an "Active epics" section for open epics with work in progress or in review. Routes are hash-based (`#/KARYA/KARYA-6` opens a ticket, `#/_/KARYA-6` opens it over Home, filters go in the query such as `?status=all&epic=ui`), so the Go side stays a plain static file server. Never edit `cmd/web/` by hand; change `web/` and rebuild.
 
 The server keeps the embedded UI in memory, gzipped once at startup, and sends it compressed to clients that accept gzip. Vite's content-hashed `/assets/*` are cached for a year (`immutable`); `index.html` and other unhashed files are revalidated on every load (`no-cache` plus a content `ETag`, so an unchanged page costs a 304). After the first visit, a reload transfers a few hundred bytes.
 
@@ -134,7 +136,7 @@ claude mcp add --transport http karya http://<server>:8787/mcp \
 - Requests are answered only when their `Host` is a listen address (or `localhost`/`127.0.0.1`/`[::1]` for a loopback listener); others get 421, which stops DNS-rebinding pages from reaching the unauthenticated listeners. Behind a tunnel or proxy, add the public name with `--allowed-host karya.example.com` (repeatable; a name without a port matches any port).
 - `--mcp-token-file` enables `/mcp`. It holds one token per line (`#` comments allowed), each at least 32 characters, and must be mode `600`. Every MCP request needs `Authorization: Bearer <token>`; without the flag there is no MCP endpoint.
 - Clients receive a complete usage guide as the MCP server instructions when they connect, so a device needs no other setup.
-- Tools: `list_projects`, `create_project`, `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (with notes), `create_ticket` (`epic` required), `update_ticket` (requires `revision`; `epic` moves it), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
+- Tools: `list_projects`, `create_project`, `update_project` (`status`, `status_note`), `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (with notes), `create_ticket` (`epic` required), `update_ticket` (requires `revision`; `epic` moves it), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
 - The web UI is unauthenticated. Expose it beyond localhost or a private network only behind an access proxy such as Cloudflare Access.
 
 ## HTTP API
@@ -146,6 +148,7 @@ The web UI writes through these routes. They wrap the same service methods as th
 | Route | JSON body | Success |
 | --- | --- | --- |
 | `POST /api/v1/projects` | `key`, `name` | 201, project |
+| `PATCH /api/v1/projects/{KEY}` | at least one of `status`, `status_note` | 200, project |
 | `POST /api/v1/projects/{KEY}/epics` | `name`, `slug?`, `description?` | 201, epic |
 | `PATCH /api/v1/projects/{KEY}/epics/{SLUG}` | at least one of `name`, `description`, `status` (`open` or `done`) | 200, epic; 409 with the reason when a rule refuses it |
 | `POST /api/v1/tickets?project=P` | `title`, `description?`, `epic`, `type?`, `priority?`, `parent?` | 201, ticket |

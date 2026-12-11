@@ -448,7 +448,7 @@ func TestMethodsNotAllowed(t *testing.T) {
 	h, svc := seed(t)
 	allowed := map[string]string{
 		"/api/v1/projects":                          "GET, HEAD, POST",
-		"/api/v1/projects/APP":                      "GET, HEAD",
+		"/api/v1/projects/APP":                      "GET, HEAD, PATCH",
 		"/api/v1/projects/APP/epics":                "GET, HEAD, POST",
 		"/api/v1/projects/APP/epics/api":            "GET, HEAD, PATCH",
 		"/api/v1/epics":                             "GET, HEAD",
@@ -483,5 +483,34 @@ func TestEmptyListsAreArrays(t *testing.T) {
 		if recorder.Code != http.StatusOK || strings.TrimSpace(recorder.Body.String()) != "[]" {
 			t.Fatalf("%s = %d %q", target, recorder.Code, recorder.Body.String())
 		}
+	}
+}
+
+func TestPatchProject(t *testing.T) {
+	h, svc := seed(t)
+	const target = "/api/v1/projects/APP"
+	project := decodeStatus[domain.Project](t, send(t, h, http.MethodPatch, target, `{"status":" Abandoned ","status_note":" No time "}`, nil), http.StatusOK)
+	if project.Status != domain.ProjectStatusAbandoned || project.StatusNote != "No time" || project.StatusChangedAt == nil {
+		t.Fatalf("project = %+v", project)
+	}
+	var read domain.Project
+	requestJSON(t, h, http.MethodGet, target, http.StatusOK, &read)
+	if read.Status != project.Status || read.StatusNote != project.StatusNote || !read.StatusChangedAt.Equal(*project.StatusChangedAt) {
+		t.Fatalf("read back %+v, want %+v", read, project)
+	}
+	runRejects(t, h, http.MethodPatch, []writeCase{
+		{"nothing", target, `{}`, http.StatusBadRequest, "nothing to change"},
+		{"bad status", target, `{"status":"archived"}`, http.StatusBadRequest, "active, experiment, stable, paused or abandoned"},
+		{"empty status", target, `{"status":""}`, http.StatusBadRequest, "invalid project status"},
+		{"unknown field", target, `{"name":"x"}`, http.StatusBadRequest, "unknown field"},
+		{"unknown project", "/api/v1/projects/NOPE", `{"status":"paused"}`, http.StatusNotFound, ""},
+		{"bad key", "/api/v1/projects/a-b", `{"status":"paused"}`, http.StatusBadRequest, "project key"},
+	})
+	// The project's tickets are untouched, and it still takes new ones.
+	if got, err := svc.GetTicket(context.Background(), "APP", "APP-1"); err != nil || got.Status != domain.StatusBacklog || got.Revision != 1 {
+		t.Fatalf("ticket = %+v, %v", got, err)
+	}
+	if recorder := send(t, h, http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"x","epic":"misc"}`, nil); recorder.Code != http.StatusCreated {
+		t.Fatalf("create ticket = %d %s", recorder.Code, recorder.Body.String())
 	}
 }

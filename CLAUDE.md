@@ -27,6 +27,7 @@ Project -> Epic -> Ticket -> Note
 - An epic can be marked done only when none of its tickets is in backlog, in-progress or review. Nothing can be created in, moved into or reopened inside a done epic; a new goal in the same part of a product is a new epic.
 
 - Project keys are uppercase alphanumeric, for example `KARYA`.
+- Project status: `active` (default), `experiment`, `stable`, `paused`, `abandoned`, with an optional note. Set by the user, never computed; it only affects how the project is shown.
 - Ticket keys are `<PROJECT_KEY>-<number>`, for example `KARYA-42`.
 - Ticket status: `backlog`, `in-progress`, `review`, `done`, `cancelled`.
 - Ticket priority: `low`, `medium`, `high`.
@@ -41,7 +42,7 @@ Run `karya use <PROJECT_KEY>` to associate a project root. Epic and Ticket opera
 - Before any mutation, discover the project and list or get the relevant Epic or Ticket. Before creating a ticket, list the project's epics and pick the right open one or create one with a description; use `misc` only for small unrelated work. Use `--json` for machine-readable discovery.
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
-- The UI and HTTP API are for the user; agents never write through them. Writes (create project, epic, ticket and note; edit a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
+- The UI and HTTP API are for the user; agents never write through them. Writes (create project, epic, ticket and note; edit a project's status, an epic or a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
 - MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
 
 ## Target Layout

@@ -26,6 +26,7 @@ Karya is the user's project tracker, self-hosted on their own server. It is the 
 Project -> Epic -> Ticket -> Notes.
 
 - A project has a key of uppercase letters and digits, such as KARYA. Ticket keys are <PROJECT>-<number>, such as KARYA-42.
+- A project has a status the user sets, with an optional status_note saying why: active (being worked on), experiment (trying it out), stable (works and is in use; few changes expected), paused (the user plans to come back) or abandoned (stopped).
 - An epic is a finite piece of related work in one project, such as "Sync engine rewrite" or "Offline mode". It has a name, a slug (fixed once created; refer to the epic by it), a description stating the goal and what finished means, a status (open or done) and progress counts of its tickets.
 - Every ticket belongs to exactly one epic, so create_ticket always needs one.
 - Every project has a built-in epic called misc, for small work that belongs to no larger effort. It cannot be deleted, renamed or marked done.
@@ -40,7 +41,7 @@ Ticket fields:
 
 ## Workflow
 
-1. Find the project with list_projects. If the repository or request doesn't make the project clear, ask the user rather than guess. Create a project only when the user wants one.
+1. Find the project with list_projects. If the repository or request doesn't make the project clear, ask the user rather than guess. Create a project only when the user wants one. Don't start work in a paused or abandoned project unless the user asks for it; mention the status instead. Change a status with update_project only when the user asks.
 2. Read before you write: list_epics for the project, then list_tickets (filter by status, epic or search) and get_ticket, so you reuse a ticket that already covers the request instead of duplicating it.
 3. Pick the epic the work belongs to. If none fits and the work is a real effort of its own, create_epic with a name and a description stating the goal and what finished means. Do not create an epic for one or two tickets; use misc, and only for small work that is unrelated to any epic.
 4. create_ticket with an epic, a short title and a description stating the problem, the intended outcome, and how it will be verified. Track separate problems in separate tickets.
@@ -69,8 +70,9 @@ Nothing can be deleted through this connection. If a project, epic, ticket or no
 func New(svc *service.Service, version string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "karya", Version: version}, &mcp.ServerOptions{Instructions: instructions})
 	t := tools{svc: svc}
-	mcp.AddTool(server, &mcp.Tool{Name: "list_projects", Description: "List all projects with their keys."}, t.listProjects)
+	mcp.AddTool(server, &mcp.Tool{Name: "list_projects", Description: "List all projects with their keys, statuses and status notes."}, t.listProjects)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_project", Description: "Create a project. The key is uppercase letters and digits, e.g. APP2."}, t.createProject)
+	mcp.AddTool(server, &mcp.Tool{Name: "update_project", Description: "Set a project's status (active, experiment, stable, paused or abandoned) and its note. Only when the user asks. Changing the status without a note clears the old note. Epics and tickets are not affected."}, t.updateProject)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_epics", Description: "List a project's open epics, each with its description, status and ticket progress. Pass include_done to also list done epics."}, t.listEpics)
 	mcp.AddTool(server, &mcp.Tool{Name: "get_epic", Description: "Get one epic, open or done, by slug, with its description and ticket progress."}, t.getEpic)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_epic", Description: "Create an open epic in a project for a finite piece of related work. Give it a description stating the goal and what finished means. The slug defaults to one derived from the name and cannot change later."}, t.createEpic)
@@ -107,6 +109,12 @@ type noInput struct{}
 type createProjectInput struct {
 	Key  string `json:"key" jsonschema:"project key: uppercase letters and digits"`
 	Name string `json:"name" jsonschema:"display name"`
+}
+
+type updateProjectInput struct {
+	Project    string  `json:"project" jsonschema:"project key"`
+	Status     *string `json:"status,omitempty" jsonschema:"active, experiment, stable, paused or abandoned"`
+	StatusNote *string `json:"status_note,omitempty" jsonschema:"why it has this status; empty clears it"`
 }
 
 type listEpicsInput struct {
@@ -187,6 +195,10 @@ func (t tools) listProjects(ctx context.Context, _ *mcp.CallToolRequest, _ noInp
 
 func (t tools) createProject(ctx context.Context, _ *mcp.CallToolRequest, in createProjectInput) (*mcp.CallToolResult, any, error) {
 	return result(t.svc.CreateProject(ctx, in.Key, in.Name))
+}
+
+func (t tools) updateProject(ctx context.Context, _ *mcp.CallToolRequest, in updateProjectInput) (*mcp.CallToolResult, any, error) {
+	return result(t.svc.UpdateProject(ctx, in.Project, in.Status, in.StatusNote))
 }
 
 func (t tools) listEpics(ctx context.Context, _ *mcp.CallToolRequest, in listEpicsInput) (*mcp.CallToolResult, any, error) {

@@ -81,7 +81,7 @@ func TestClientsReceiveTheGuide(t *testing.T) {
 	if strings.Contains(strings.ToLower(got), "area") {
 		t.Error("guide still mentions areas")
 	}
-	for _, want := range []string{"list_projects", "update_ticket", "revision", "add_note", "cancelled", "list_epics", "create_epic", "update_epic", "misc", "what finished means", "new epic", "done"} {
+	for _, want := range []string{"list_projects", "update_ticket", "revision", "add_note", "cancelled", "list_epics", "create_epic", "update_epic", "update_project", "abandoned", "misc", "what finished means", "new epic", "done"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("guide does not mention %q", want)
 		}
@@ -101,7 +101,7 @@ func TestToolsHaveNoDelete(t *testing.T) {
 			t.Errorf("unexpected destructive tool %q", tool.Name)
 		}
 	}
-	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note", "list_epics", "get_epic", "create_epic", "update_epic"} {
+	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note", "list_epics", "get_epic", "create_epic", "update_epic", "update_project"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("missing tool %q in %v", want, names)
 		}
@@ -368,5 +368,32 @@ func TestLoadTokens(t *testing.T) {
 	}
 	if _, err := LoadTokens(write("empty", "# nothing\n", 0o600)); err == nil {
 		t.Error("accepted a file with no tokens")
+	}
+}
+
+func TestUpdateProject(t *testing.T) {
+	session := connect(t, testServer(t).URL)
+	call(t, session, "create_project", map[string]any{"key": "APP", "name": "App"}, nil)
+	var project struct {
+		Status     string `json:"status"`
+		StatusNote string `json:"status_note"`
+	}
+	if msg := call(t, session, "update_project", map[string]any{"project": "APP", "status": "paused", "status_note": "Until spring"}, &project); msg != "" {
+		t.Fatal(msg)
+	}
+	if project.Status != "paused" || project.StatusNote != "Until spring" {
+		t.Fatalf("project = %+v", project)
+	}
+	var list []struct {
+		Status string `json:"status"`
+	}
+	call(t, session, "list_projects", map[string]any{}, &list)
+	if len(list) != 1 || list[0].Status != "paused" {
+		t.Fatalf("list = %+v", list)
+	}
+	for _, args := range []map[string]any{{"project": "APP"}, {"project": "APP", "status": "archived"}} {
+		if msg := call(t, session, "update_project", args, nil); msg == "" {
+			t.Errorf("accepted %v", args)
+		}
 	}
 }

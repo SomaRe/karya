@@ -62,10 +62,40 @@ func (t TicketType) Valid() bool {
 	}
 }
 
+// ProjectStatus says how the user treats a project. It is set by the user,
+// never computed, and does not affect the project's epics or tickets.
+type ProjectStatus string
+
+const (
+	ProjectStatusActive     ProjectStatus = "active"
+	ProjectStatusExperiment ProjectStatus = "experiment"
+	ProjectStatusStable     ProjectStatus = "stable"
+	ProjectStatusPaused     ProjectStatus = "paused"
+	ProjectStatusAbandoned  ProjectStatus = "abandoned"
+)
+
+// ProjectStatusNames lists the valid statuses, for help and error messages.
+const ProjectStatusNames = "active, experiment, stable, paused or abandoned"
+
+// ParseProjectStatus normalizes and validates a status entered by a user.
+func ParseProjectStatus(value string) (ProjectStatus, error) {
+	status := ProjectStatus(strings.ToLower(strings.TrimSpace(value)))
+	switch status {
+	case ProjectStatusActive, ProjectStatusExperiment, ProjectStatusStable, ProjectStatusPaused, ProjectStatusAbandoned:
+		return status, nil
+	default:
+		return "", fmt.Errorf("invalid project status %q; use %s", value, ProjectStatusNames)
+	}
+}
+
 type Project struct {
-	ID   int64  `json:"id"`
-	Key  string `json:"key"`
-	Name string `json:"name"`
+	ID         int64         `json:"id"`
+	Key        string        `json:"key"`
+	Name       string        `json:"name"`
+	Status     ProjectStatus `json:"status"`
+	StatusNote string        `json:"status_note"`
+	// StatusChangedAt is when the status last changed; nil if it never has.
+	StatusChangedAt *time.Time `json:"status_changed_at"`
 }
 
 // ProjectContext associates a canonical directory with a project.

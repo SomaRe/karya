@@ -9,7 +9,7 @@
   import { Label } from '$lib/components/ui/label/index.js'
   import { api, isAbort, type Epic, type Priority, type Project, type Ticket, type TicketType } from '$lib/api'
   import { keepOpenForEditor } from '$lib/editor-escape'
-  import { MISC, priorities, priorityLabel, types } from '$lib/meta'
+  import { isInactive, MISC, priorities, priorityLabel, projectStatusLabel, types } from '$lib/meta'
   import { changes, createTicket } from '$lib/mutations.svelte'
   import { projectOf, router } from '$lib/router.svelte'
   import { ui } from '$lib/ui-state.svelte'
@@ -174,7 +174,7 @@
           label="Project"
           value={project}
           display={project ? projectName : 'Choose a project'}
-          options={projects.map((p) => ({ value: p.key, label: `${p.name} (${p.key})` }))}
+          options={projects.map((p) => ({ value: p.key, label: `${p.name} (${p.key})${isInactive(p) ? ` · ${projectStatusLabel(p.status)}` : ''}` }))}
           onchange={pickProject}
           class="w-full"
         />

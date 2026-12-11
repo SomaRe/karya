@@ -2,12 +2,12 @@
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right'
   import HouseIcon from '@lucide/svelte/icons/house'
   import PlusIcon from '@lucide/svelte/icons/plus'
+  import ProjectBadge from '$lib/components/project-badge.svelte'
   import ThemeToggle from '$lib/components/theme-toggle.svelte'
   import * as Sidebar from '$lib/components/ui/sidebar/index.js'
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
-  import { api, type Epic, type Project, type ProjectEpic } from '$lib/api'
-  import { isCompleted, progressOf, sortEpics } from '$lib/meta'
-  import { changes } from '$lib/mutations.svelte'
+  import type { Epic, Project } from '$lib/api'
+  import { isInactive, progressOf, sortEpics } from '$lib/meta'
   import { router } from '$lib/router.svelte'
   import { openNewProject } from '$lib/ui-state.svelte'
 
@@ -17,21 +17,14 @@
   const SHOWN = 8
   const openEpics = $derived(sortEpics(epics.filter((e) => e.status === 'open')))
 
-  // Projects with nothing left to do sit in their own group at the bottom.
-  let allEpics = $state<ProjectEpic[]>([])
-  $effect(() => {
-    void changes.version // a write may finish or revive a project
-    api
-      .allEpics()
-      .then((list) => (allEpics = list))
-      .catch(() => {})
-  })
-  const completed = $derived(projects.filter((p) => isCompleted(allEpics.filter((e) => e.project_id === p.id))))
-  const active = $derived(projects.filter((p) => !completed.includes(p)))
+  // Grouped by status; paused and abandoned projects sit at the bottom.
+  const current = $derived(projects.filter((p) => p.status === 'active' || p.status === 'experiment'))
+  const stable = $derived(projects.filter((p) => p.status === 'stable'))
+  const inactive = $derived(projects.filter(isInactive))
 
   // Closed until asked for, except while one of its projects is on screen.
   let toggled = $state<boolean | null>(null)
-  const showCompleted = $derived(toggled ?? completed.some((p) => p.key === router.route.project))
+  const showInactive = $derived(toggled ?? inactive.some((p) => p.key === router.route.project))
 
   const sidebar = Sidebar.useSidebar()
 </script>
@@ -45,8 +38,9 @@
           {...props}
           onclick={() => sidebar.setOpenMobile(false)}
         >
-          <span class="truncate">{project.name}</span>
-          <span class="text-muted-foreground ml-auto font-mono text-[0.6875rem]">{project.key}</span>
+          <span class={['min-w-0 flex-1 truncate', project.status === 'abandoned' && 'opacity-60']} title={project.name}>{project.name}</span>
+          <ProjectBadge status={project.status} />
+          <span class="text-muted-foreground shrink-0 font-mono text-[0.6875rem]">{project.key}</span>
         </a>
       {/snippet}
     </Sidebar.MenuButton>
@@ -131,30 +125,42 @@
               <Sidebar.MenuItem><Skeleton class="h-8 w-full" /></Sidebar.MenuItem>
             {/each}
           {:else}
-            {#each active as project (project.key)}
+            {#each current as project (project.key)}
               {@render projectItem(project)}
             {:else}
-              {#if !projects.length}<p class="text-muted-foreground px-2 text-sm">No projects yet.</p>{/if}
+              <p class="text-muted-foreground px-2 text-sm">{projects.length ? 'No active projects.' : 'No projects yet.'}</p>
             {/each}
           {/if}
         </Sidebar.Menu>
       </Sidebar.GroupContent>
     </Sidebar.Group>
-    {#if completed.length}
+    {#if stable.length}
+      <Sidebar.Group>
+        <Sidebar.GroupLabel>Stable</Sidebar.GroupLabel>
+        <Sidebar.GroupContent>
+          <Sidebar.Menu>
+            {#each stable as project (project.key)}
+              {@render projectItem(project)}
+            {/each}
+          </Sidebar.Menu>
+        </Sidebar.GroupContent>
+      </Sidebar.Group>
+    {/if}
+    {#if inactive.length}
       <!-- Follows the project list, and sticks to the bottom edge once that list is long enough to scroll. -->
       <Sidebar.Group class="bg-sidebar sticky bottom-0 z-10">
         <Sidebar.GroupLabel>
           {#snippet child({ props })}
-            <button type="button" {...props} aria-expanded={showCompleted} onclick={() => (toggled = !showCompleted)}>
-              <ChevronRightIcon class={['mr-1 transition-transform', showCompleted && 'rotate-90']} />
-              Completed ({completed.length})
+            <button type="button" {...props} aria-expanded={showInactive} onclick={() => (toggled = !showInactive)}>
+              <ChevronRightIcon class={['mr-1 transition-transform', showInactive && 'rotate-90']} />
+              Inactive ({inactive.length})
             </button>
           {/snippet}
         </Sidebar.GroupLabel>
-        {#if showCompleted}
-          <Sidebar.GroupContent class="max-h-[40svh] overflow-y-auto opacity-60">
+        {#if showInactive}
+          <Sidebar.GroupContent class="max-h-[40svh] overflow-y-auto">
             <Sidebar.Menu>
-              {#each completed as project (project.key)}
+              {#each inactive as project (project.key)}
                 {@render projectItem(project)}
               {/each}
             </Sidebar.Menu>

@@ -60,6 +60,13 @@ priority: low | medium | high
 type:     task | bug | spike
 ```
 
+A project also has a status the user sets, with an optional `status_note`:
+`active` (being worked on), `experiment` (trying it out), `stable` (works and
+is in use; few changes expected), `paused` (the user plans to come back) or
+`abandoned` (stopped). Don't start work in a paused or abandoned project unless
+the user asks, and change a status only when they ask. It does not affect the
+project's Epics or Tickets.
+
 Ticket creation defaults to `backlog`, `medium`, and `task`. Use `spike` only
 when the primary output is knowledge. Scoping and refinement are normal parts
 of every Ticket, not a Ticket type.
@@ -82,6 +89,7 @@ clears the current reason but preserves that Note as history.
 karya project create "Karya" --key KARYA --json
 karya project list --json
 karya project get KARYA --json
+karya project update KARYA --status stable --note "In daily use" --json
 karya project delete KARYA --yes
 
 # Select this directory, then use contextual project scope

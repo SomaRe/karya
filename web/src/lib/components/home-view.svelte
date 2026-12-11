@@ -1,9 +1,11 @@
 <script lang="ts">
   import { Skeleton } from '$lib/components/ui/skeleton/index.js'
+  import ProjectBadge from '$lib/components/project-badge.svelte'
+  import { Button } from '$lib/components/ui/button/index.js'
   import EpicProgress from '$lib/components/epic-progress.svelte'
   import TicketCard from '$lib/components/ticket-card.svelte'
   import { api, isAbort, type Project, type ProjectEpic, type Ticket } from '$lib/api'
-  import { MISC, sortEpics, statusDot } from '$lib/meta'
+  import { isInactive, MISC, sortEpics, statusDot } from '$lib/meta'
   import { changes } from '$lib/mutations.svelte'
   import { router } from '$lib/router.svelte'
   import { cn } from '$lib/utils'
@@ -12,7 +14,8 @@
 
   const RECENT = 12
 
-  let tickets = $state<Ticket[]>([])
+  // Every project's tickets; the sections below leave out those of inactive projects.
+  let allTickets = $state<Ticket[]>([])
   let openEpics = $state<ProjectEpic[]>([])
   let loading = $state(true)
   let error = $state<string | null>(null)
@@ -22,10 +25,10 @@
     if (!projects.length) return
     void changes.version // reload after a write made from the panel or a dialog
     const controller = new AbortController()
-    loading = !tickets.length
+    loading = !allTickets.length
     Promise.all([Promise.all(projects.map((p) => api.tickets({ project: p.key }, controller.signal))), api.allEpics('open', controller.signal)])
       .then(([lists, epics]) => {
-        tickets = lists.flat()
+        allTickets = lists.flat()
         openEpics = epics
         error = null
       })
@@ -39,6 +42,9 @@
   })
 
   const projectName = $derived(new Map(projects.map((p) => [p.id, p.name])))
+  let showInactive = $state(false)
+  const inactiveIds = $derived(new Set(projects.filter(isInactive).map((p) => p.id)))
+  const tickets = $derived(allTickets.filter((t) => !inactiveIds.has(t.project_id)))
   const open = (t: Ticket) => t.status !== 'done' && t.status !== 'cancelled'
   const newest = (a: Ticket, b: Ticket) => b.updated_at.localeCompare(a.updated_at)
 
@@ -58,13 +64,12 @@
 
   const summary = $derived(
     projects.map((p) => {
-      const own = tickets.filter((t) => t.project_id === p.id)
+      const own = allTickets.filter((t) => t.project_id === p.id)
       return {
         project: p,
         open: own.filter(open).length,
         active: own.filter((t) => t.status === 'in-progress' || t.status === 'review').length,
         flagged: own.filter((t) => t.flagged && open(t)).length,
-        updated: own.reduce((max, t) => (t.updated_at > max ? t.updated_at : max), ''),
       }
     }),
   )
@@ -76,15 +81,28 @@
   {/if}
 
   <section aria-labelledby="projects-heading">
-    <h2 id="projects-heading" class="text-muted-foreground mb-3 text-xs font-medium tracking-wide uppercase">Projects</h2>
+    <div class="mb-3 flex min-h-7 items-center gap-2">
+      <h2 id="projects-heading" class="text-muted-foreground text-xs font-medium tracking-wide uppercase">Projects</h2>
+      {#if inactiveIds.size}
+        <Button size="sm" variant="ghost" class="text-muted-foreground ml-auto" aria-pressed={showInactive} onclick={() => (showInactive = !showInactive)}>
+          {showInactive ? 'Hide inactive' : 'Show inactive'} <span class="tabular-nums">({inactiveIds.size})</span>
+        </Button>
+      {/if}
+    </div>
     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-      {#each summary as s (s.project.key)}
+      {#each summary.filter((s) => showInactive || !isInactive(s.project)) as s (s.project.key)}
         <a
           href={router.href({ project: s.project.key, ticket: null })}
-          class="bg-card hover:border-foreground/20 flex items-center gap-3 rounded-lg border p-3 transition-colors"
+          class={cn(
+            'bg-card hover:border-foreground/20 flex items-center gap-3 rounded-lg border p-3 transition-colors',
+            isInactive(s.project) && 'border-dashed',
+          )}
         >
           <div class="min-w-0 flex-1">
-            <p class="truncate text-sm font-medium">{s.project.name}</p>
+            <div class="flex items-center gap-2">
+              <p class="truncate text-sm font-medium">{s.project.name}</p>
+              <ProjectBadge status={s.project.status} />
+            </div>
             <p class="text-muted-foreground font-mono text-xs">{s.project.key}</p>
           </div>
           {#if loading}
@@ -100,7 +118,7 @@
                   <dd>{s.active}</dd>
                 </div>
               {/if}
-              <div title="Open tickets"><dt class="sr-only">Open</dt><dd>{s.open} open</dd></div>
+              <div title="Open tickets"><dt class="sr-only">Open</dt><dd>{s.open ? `${s.open} open` : 'no open work'}</dd></div>
             </dl>
           {/if}
         </a>

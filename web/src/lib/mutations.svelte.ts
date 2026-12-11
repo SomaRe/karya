@@ -1,6 +1,6 @@
 import { toast } from 'svelte-sonner'
-import { api, isStaleRevision, type Epic, type EpicPatch, type NewTicket, type Note, type Project, type Status, type Ticket, type TicketPatch } from './api'
-import { statusLabel } from './meta'
+import { api, isStaleRevision, type Epic, type EpicPatch, type NewTicket, type Note, type Project, type ProjectPatch, type Status, type Ticket, type TicketPatch } from './api'
+import { projectStatusLabel, statusLabel } from './meta'
 import { projectOf } from './router.svelte'
 
 /**
@@ -61,6 +61,13 @@ export const createProject = (key: string, name: string): Promise<Project> =>
     () => api.createProject(key, name),
     (created) => `Project ${created.key} created`,
     "Couldn't create the project",
+  )
+
+export const updateProject = (project: Project, patch: ProjectPatch): Promise<Project> =>
+  write(
+    () => api.updateProject(project.key, patch),
+    (saved) => (saved.status === project.status ? `${project.name} saved` : `${project.name} is now ${projectStatusLabel(saved.status).toLowerCase()}`),
+    `Couldn't save ${project.name}`,
   )
 
 export const createEpic = (project: string, name: string, description: string): Promise<Epic> =>

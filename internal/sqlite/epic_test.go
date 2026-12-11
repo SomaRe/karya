@@ -116,7 +116,7 @@ func TestMigrationV3ToV4PreservesData(t *testing.T) {
 	}
 	ticketsBefore := dump(t, raw, ticketDump)
 	notesBefore := dump(t, raw, `SELECT id, ticket_id, kind, body, actor, created_at FROM ticket_notes ORDER BY id`)
-	projectsBefore := dump(t, raw, `SELECT * FROM projects ORDER BY id`)
+	projectsBefore := dump(t, raw, `SELECT id, key, name, next_ticket_number, created_at, updated_at FROM projects ORDER BY id`)
 	contextsBefore := dump(t, raw, `SELECT * FROM project_contexts`)
 	areasBefore := dump(t, raw, `SELECT id, project_id, name, slug, created_at, updated_at FROM areas ORDER BY id`)
 	raw.Close()
@@ -134,8 +134,12 @@ func TestMigrationV3ToV4PreservesData(t *testing.T) {
 	if got := dump(t, db, `SELECT id, ticket_id, kind, body, actor, created_at FROM ticket_notes ORDER BY id`); !equalLines(got, notesBefore) {
 		t.Fatalf("notes changed:\nbefore %q\nafter  %q", notesBefore, got)
 	}
-	if got := dump(t, db, `SELECT * FROM projects ORDER BY id`); !equalLines(got, projectsBefore) {
+	if got := dump(t, db, `SELECT id, key, name, next_ticket_number, created_at, updated_at FROM projects ORDER BY id`); !equalLines(got, projectsBefore) {
 		t.Fatalf("projects changed:\nbefore %q\nafter  %q", projectsBefore, got)
+	}
+	// Schema version 5 makes every existing project active.
+	if got := dump(t, db, `SELECT DISTINCT status, status_note, status_changed_at FROM projects`); !equalLines(got, []string{"active||NULL"}) {
+		t.Fatalf("project statuses = %q", got)
 	}
 	if got := dump(t, db, `SELECT * FROM project_contexts`); !equalLines(got, contextsBefore) {
 		t.Fatalf("project contexts changed: %q vs %q", contextsBefore, got)
@@ -167,7 +171,7 @@ func TestMigrationV3ToV4PreservesData(t *testing.T) {
 	checkIntegrity(t, db)
 
 	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		t.Fatalf("user_version = %d, %v", version, err)
 	}
 
