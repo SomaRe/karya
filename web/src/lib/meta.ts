@@ -72,6 +72,11 @@ export const MISC = 'misc'
 export const sortEpics = <T extends Epic>(epics: T[]): T[] =>
   [...epics].sort((a, b) => Number(a.slug === MISC) - Number(b.slug === MISC) || a.name.localeCompare(b.name))
 
+/** A project with tickets, none of them open, and no open epic but Misc. A new, empty one is not completed. */
+export const isCompleted = (epics: Epic[]) =>
+  epics.some((e) => e.progress.total > 0) &&
+  epics.every((e) => e.progress.open === 0 && (e.slug === MISC || e.status === 'done'))
+
 /** Done out of the tickets that count: cancelled ones are neither progress nor work left. */
 export const progressOf = (p: EpicProgress) => ({ done: p.done, of: p.total - p.cancelled })
 
