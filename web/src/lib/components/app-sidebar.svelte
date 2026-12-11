@@ -141,7 +141,8 @@
       </Sidebar.GroupContent>
     </Sidebar.Group>
     {#if completed.length}
-      <Sidebar.Group class="mt-auto">
+      <!-- Follows the project list, and sticks to the bottom edge once that list is long enough to scroll. -->
+      <Sidebar.Group class="bg-sidebar sticky bottom-0 z-10">
         <Sidebar.GroupLabel>
           {#snippet child({ props })}
             <button type="button" {...props} aria-expanded={showCompleted} onclick={() => (toggled = !showCompleted)}>
@@ -151,7 +152,7 @@
           {/snippet}
         </Sidebar.GroupLabel>
         {#if showCompleted}
-          <Sidebar.GroupContent class="opacity-60">
+          <Sidebar.GroupContent class="max-h-[40svh] overflow-y-auto opacity-60">
             <Sidebar.Menu>
               {#each completed as project (project.key)}
                 {@render projectItem(project)}
