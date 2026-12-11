@@ -44,11 +44,12 @@ var (
 	ErrEpicHasTickets = errors.New("epic has tickets")
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // Store is a SQLite-backed Karya data store.
 type Store struct {
-	db *sql.DB
+	db       *sql.DB
+	filesDir string
 }
 
 // Open creates or opens a SQLite database and migrates it to the latest schema.
@@ -72,7 +73,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 
-	store := &Store{db: db}
+	store := &Store{db: db, filesDir: filepath.Join(dir, "files")}
 	if err := store.configureAndMigrate(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -177,6 +178,17 @@ func (s *Store) configureAndMigrate(ctx context.Context) error {
 			}
 		}
 		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 5"); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
+		version = 5
+	}
+	if version == 5 {
+		for _, statement := range schemaV6 {
+			if _, err := conn.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("apply schema version 6: %w", err)
+			}
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA user_version = 6"); err != nil {
 			return fmt.Errorf("set schema version: %w", err)
 		}
 	}

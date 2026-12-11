@@ -67,6 +67,12 @@ is in use; few changes expected), `paused` (the user plans to come back) or
 the user asks, and change a status only when they ask. It does not affect the
 project's Epics or Tickets.
 
+A Ticket can have images. They show together on the Ticket; to show one inside
+a description or Note as well, refer to it by name: `![alt](attachment:NAME)`.
+Names are unique within a Ticket, and characters other than letters, digits,
+`.`, `_` and `-` become hyphens. Images from other addresses are not displayed.
+When a Ticket has images that matter to the work, look at them.
+
 Ticket creation defaults to `backlog`, `medium`, and `task`. Use `spike` only
 when the primary output is knowledge. Scoping and refinement are normal parts
 of every Ticket, not a Ticket type.
@@ -101,6 +107,12 @@ karya epic update sync-engine --status done --json
 karya epic delete sync-engine --yes
 
 # Tickets
+# Images: PNG, JPEG, WebP or GIF, up to 10 MB. --attach also works on "note add".
+karya ticket create "Login button overlaps" --epic misc --attach login.png \
+  --description "On a phone: ![overlap](attachment:login.png)" --json
+karya ticket attachment add KARYA-42 before.png after.png --json
+karya ticket attachment list KARYA-42 --json    # includes each file's path, to open and look at
+karya ticket attachment delete KARYA-42 before.png --yes
 karya ticket create "Repair replay ordering" \
   --epic sync-engine --type bug --priority high --description "..." --json
 karya ticket list --status backlog --json

@@ -63,10 +63,17 @@ var ticketCreateCmd = &cobra.Command{
 	Long: `Create a ticket. --epic is required and must name an open epic of the
 project; use "karya epic list" to see them. Use "misc" only for small work that
 belongs to no larger effort.`,
-	Example: `  karya ticket create "Repair replay ordering" --epic sync-engine --type bug --priority high`,
-	Args:    cobra.ExactArgs(1),
+	Example: `  karya ticket create "Repair replay ordering" --epic sync-engine --type bug --priority high
+  karya ticket create "Login button overlaps" --epic misc --attach login.png \
+    --description "On a phone: ![overlap](attachment:login.png)"`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		input := service.TicketCreateInput{ProjectKey: flagString(cmd, "project"), EpicSlug: flagString(cmd, "epic"), ParentKey: flagString(cmd, "parent"), Title: args[0], Description: flagString(cmd, "description"), Type: domain.TicketType(flagString(cmd, "type")), Priority: domain.Priority(flagString(cmd, "priority"))}
+		attach, _ := cmd.Flags().GetStringArray("attach")
+		images, err := readImages(attach, "")
+		if err != nil {
+			return err
+		}
 		svc, err := serviceFor(cmd)
 		if err != nil {
 			return err
@@ -74,6 +81,9 @@ belongs to no larger effort.`,
 		ticket, err := svc.CreateTicket(commandContext(), input)
 		if err != nil {
 			return err
+		}
+		if _, err := addImages(svc, input.ProjectKey, ticket.Key, images, nil); err != nil {
+			return fmt.Errorf("created %s, but could not attach every image: %w", ticket.Key, err)
 		}
 		return writeResource(cmd, ticket, func() error {
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Created ticket %s: %s\n", ticket.Key, ticket.Title)
@@ -234,6 +244,14 @@ var ticketNoteAddCmd = &cobra.Command{
 		}
 		svc, err := serviceFor(cmd)
 		if err != nil {
+			return err
+		}
+		attach, _ := cmd.Flags().GetStringArray("attach")
+		images, err := readImages(attach, "")
+		if err != nil {
+			return err
+		}
+		if _, err := addImages(svc, flagString(cmd, "project"), args[0], images, actor); err != nil {
 			return err
 		}
 		note, err := svc.AddTicketNote(commandContext(), flagString(cmd, "project"), args[0], args[1], actor)

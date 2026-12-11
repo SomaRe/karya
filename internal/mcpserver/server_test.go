@@ -101,7 +101,7 @@ func TestToolsHaveNoDelete(t *testing.T) {
 			t.Errorf("unexpected destructive tool %q", tool.Name)
 		}
 	}
-	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note", "list_epics", "get_epic", "create_epic", "update_epic", "update_project"} {
+	for _, want := range []string{"list_projects", "create_ticket", "get_ticket", "update_ticket", "add_note", "list_epics", "get_epic", "create_epic", "update_epic", "update_project", "get_attachment", "upload_attachment"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("missing tool %q in %v", want, names)
 		}
@@ -395,5 +395,73 @@ func TestUpdateProject(t *testing.T) {
 		if msg := call(t, session, "update_project", args, nil); msg == "" {
 			t.Errorf("accepted %v", args)
 		}
+	}
+}
+
+func TestAttachments(t *testing.T) {
+	server := testServer(t)
+	session := connect(t, server.URL)
+	call(t, session, "create_project", map[string]any{"key": "APP", "name": "App"}, nil)
+	call(t, session, "create_ticket", map[string]any{"project": "APP", "title": "Bug", "epic": "misc", "description": "![x](attachment:shot.png)"}, nil)
+
+	var up struct {
+		URL      string `json:"upload_url"`
+		Markdown string `json:"markdown"`
+	}
+	if msg := call(t, session, "upload_attachment", map[string]any{"key": "APP-1", "name": "shot.png", "actor": "tester"}, &up); msg != "" {
+		t.Fatal(msg)
+	}
+	if !strings.HasPrefix(up.URL, server.URL+"/upload/") || up.Markdown != "![shot](attachment:shot.png)" {
+		t.Fatalf("upload = %+v", up)
+	}
+	// No token: the address is the credential. A failed try doesn't use it up.
+	post := func(url, body string) int {
+		t.Helper()
+		res, err := http.Post(url, "application/x-www-form-urlencoded", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	png := "\x89PNG\r\n\x1a\nrest"
+	for _, step := range []struct {
+		url, body string
+		status    int
+	}{
+		{up.URL, "not an image", http.StatusBadRequest},
+		{up.URL + "0", png, http.StatusNotFound},
+		{up.URL, png, http.StatusCreated},
+		{up.URL, png, http.StatusNotFound},
+	} {
+		if got := post(step.url, step.body); got != step.status {
+			t.Fatalf("POST %q = %d, want %d", step.body, got, step.status)
+		}
+	}
+
+	var ticket struct {
+		Attachments []struct{ Name, Actor string }
+	}
+	call(t, session, "get_ticket", map[string]any{"key": "APP-1"}, &ticket)
+	if len(ticket.Attachments) != 1 || ticket.Attachments[0].Name != "shot.png" || ticket.Attachments[0].Actor != "tester" {
+		t.Fatalf("ticket = %+v", ticket)
+	}
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_attachment", Arguments: map[string]any{"key": "APP-1", "name": "shot.png"}})
+	if err != nil || res.IsError || len(res.Content) != 2 {
+		t.Fatalf("get_attachment = %+v, %v", res, err)
+	}
+	if image := res.Content[1].(*mcp.ImageContent); string(image.Data) != png || image.MIMEType != "image/png" {
+		t.Fatalf("image = %+v", image)
+	}
+	for tool, args := range map[string]map[string]any{
+		"get_attachment":    {"key": "APP-1", "name": "nope.png"},
+		"upload_attachment": {"key": "APP-1", "name": "shot.png"},
+	} {
+		if msg := call(t, session, tool, args, nil); msg == "" {
+			t.Errorf("%s accepted %v", tool, args)
+		}
+	}
+	if msg := call(t, session, "upload_attachment", map[string]any{"key": "APP-9", "name": "x.png"}, nil); msg == "" {
+		t.Error("upload_attachment accepted an unknown ticket")
 	}
 }

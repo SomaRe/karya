@@ -62,14 +62,24 @@ update_ticket requires the revision from your latest read (get_ticket or list_ti
 
 Ticket tools work out the project from the ticket key, so passing the key alone is enough.
 
+## Images
+
+Tickets can have images. get_ticket lists them under attachments, and get_attachment shows you one; look at them when they matter to the work.
+
+To add one, call upload_attachment with a name and run the curl command it returns. The image then shows at the bottom of the ticket. To show it inside a description or note as well, write ![what it shows](attachment:NAME) there, with the same name. You choose the name, so you can write that text before uploading: create the ticket with the reference in its description, then upload. Only add an image the user would want stored, and check it shows nothing private by accident.
+
 ## Deleting
 
 Nothing can be deleted through this connection. If a project, epic, ticket or note should go, tell the user; for a ticket that is no longer wanted, cancelling it with a reason is usually right.`
 
 // New returns the MCP server with Karya's tools registered.
 func New(svc *service.Service, version string) *mcp.Server {
+	return newServer(svc, version, newUploads(svc))
+}
+
+func newServer(svc *service.Service, version string, up *uploads) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "karya", Version: version}, &mcp.ServerOptions{Instructions: instructions})
-	t := tools{svc: svc}
+	t := tools{svc: svc, uploads: up}
 	mcp.AddTool(server, &mcp.Tool{Name: "list_projects", Description: "List all projects with their keys, statuses and status notes."}, t.listProjects)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_project", Description: "Create a project. The key is uppercase letters and digits, e.g. APP2."}, t.createProject)
 	mcp.AddTool(server, &mcp.Tool{Name: "update_project", Description: "Set a project's status (active, experiment, stable, paused or abandoned) and its note. Only when the user asks. Changing the status without a note clears the old note. Epics and tickets are not affected."}, t.updateProject)
@@ -78,30 +88,38 @@ func New(svc *service.Service, version string) *mcp.Server {
 	mcp.AddTool(server, &mcp.Tool{Name: "create_epic", Description: "Create an open epic in a project for a finite piece of related work. Give it a description stating the goal and what finished means. The slug defaults to one derived from the name and cannot change later."}, t.createEpic)
 	mcp.AddTool(server, &mcp.Tool{Name: "update_epic", Description: "Change an epic's name, description or status (open or done). Only the fields you pass change. Marking it done is refused while any of its tickets is in backlog, in-progress or review. The misc epic cannot be renamed or marked done."}, t.updateEpic)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_tickets", Description: "List a project's tickets, optionally filtered."}, t.listTickets)
-	mcp.AddTool(server, &mcp.Tool{Name: "get_ticket", Description: "Get one ticket with its notes. Its revision is needed for update_ticket."}, t.getTicket)
+	mcp.AddTool(server, &mcp.Tool{Name: "get_ticket", Description: "Get one ticket with its notes and a list of its images. Its revision is needed for update_ticket."}, t.getTicket)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_ticket", Description: "Create a ticket in a project. The epic (slug of an open epic) is required; list_epics shows them."}, t.createTicket)
 	mcp.AddTool(server, &mcp.Tool{Name: "update_ticket", Description: "Change a ticket. Only the fields you pass change. Requires the revision from your latest read; fails with a conflict if the ticket changed since."}, t.updateTicket)
 	mcp.AddTool(server, &mcp.Tool{Name: "add_note", Description: "Append a note to a ticket. Notes are permanent and timestamped."}, t.addNote)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_notes", Description: "List a ticket's notes, oldest first."}, t.listNotes)
+	mcp.AddTool(server, &mcp.Tool{Name: "get_attachment", Description: "Look at an image on a ticket. get_ticket lists them."}, t.getAttachment)
+	mcp.AddTool(server, &mcp.Tool{Name: "upload_attachment", Description: "Add an image file from this device to a ticket: returns a curl command to run. PNG, JPEG, WebP or GIF, up to 10 MB."}, t.uploadAttachment)
 	return server
 }
 
 // Handler serves the MCP server over streamable HTTP and rejects any request
-// without one of the bearer tokens. The token check is what makes it safe to
+// without one of the bearer tokens, except the single-use image uploads under
+// /upload/ that its tools hand out. The token check is what makes it safe to
 // turn off the SDK's localhost DNS-rebinding guard, which would otherwise
 // refuse requests forwarded by a local reverse proxy such as cloudflared.
 func Handler(svc *service.Service, version string, tokens []string) http.Handler {
-	server := New(svc, version)
+	up := newUploads(svc)
+	server := newServer(svc, version, up)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:                  true,
 		JSONResponse:               true,
 		DisableLocalhostProtection: true,
 	})
-	return requireBearer(tokens, h)
+	mux := http.NewServeMux()
+	mux.Handle(uploadPath, up)
+	mux.Handle("/", requireBearer(tokens, withBaseURL(h)))
+	return mux
 }
 
 type tools struct {
-	svc *service.Service
+	svc     *service.Service
+	uploads *uploads
 }
 
 type noInput struct{}
@@ -249,10 +267,15 @@ func (t tools) getTicket(ctx context.Context, _ *mcp.CallToolRequest, in ticketR
 	if err != nil {
 		return nil, nil, err
 	}
+	attachments, err := t.svc.ListAttachments(ctx, project, in.Key)
+	if err != nil {
+		return nil, nil, err
+	}
 	return result(struct {
-		Ticket domain.Ticket       `json:"ticket"`
-		Notes  []domain.TicketNote `json:"notes"`
-	}{ticket, notes}, nil)
+		Ticket      domain.Ticket       `json:"ticket"`
+		Notes       []domain.TicketNote `json:"notes"`
+		Attachments []domain.Attachment `json:"attachments"`
+	}{ticket, notes, attachments}, nil)
 }
 
 func (t tools) createTicket(ctx context.Context, _ *mcp.CallToolRequest, in createTicketInput) (*mcp.CallToolResult, any, error) {

@@ -392,6 +392,7 @@ func TestAddNote(t *testing.T) {
 var writeRoutes = []struct{ method, target, body string }{
 	{http.MethodPost, "/api/v1/projects", `{"key":"NEW","name":"New"}`},
 	{http.MethodPost, "/api/v1/projects/APP/epics", `{"name":"New"}`},
+	{http.MethodPatch, "/api/v1/projects/APP", `{"status_note":"New"}`},
 	{http.MethodPatch, "/api/v1/projects/APP/epics/api", `{"description":"New"}`},
 	{http.MethodPost, "/api/v1/tickets?project=APP", `{"title":"New","epic":"misc"}`},
 	{http.MethodPatch, "/api/v1/tickets/APP-1?project=APP", `{"revision":1,"title":"New"}`},
@@ -447,17 +448,19 @@ func TestWriteGuard(t *testing.T) {
 func TestMethodsNotAllowed(t *testing.T) {
 	h, svc := seed(t)
 	allowed := map[string]string{
-		"/api/v1/projects":                          "GET, HEAD, POST",
-		"/api/v1/projects/APP":                      "GET, HEAD, PATCH",
-		"/api/v1/projects/APP/epics":                "GET, HEAD, POST",
-		"/api/v1/projects/APP/epics/api":            "GET, HEAD, PATCH",
-		"/api/v1/epics":                             "GET, HEAD",
-		"/api/v1/tickets?project=APP":               "GET, HEAD, POST",
-		"/api/v1/tickets/APP-1?project=APP":         "GET, HEAD, PATCH",
-		"/api/v1/tickets/APP-1/notes?project=APP":   "GET, HEAD, POST",
-		"/api/v1/tickets/APP-1/notes/1?project=APP": "GET, HEAD",
-		"/api/v1/nope":                              "GET, HEAD",
-		"/api/v1":                                   "GET, HEAD",
+		"/api/v1/projects":                              "GET, HEAD, POST",
+		"/api/v1/projects/APP":                          "GET, HEAD, PATCH",
+		"/api/v1/projects/APP/epics":                    "GET, HEAD, POST",
+		"/api/v1/projects/APP/epics/api":                "GET, HEAD, PATCH",
+		"/api/v1/epics":                                 "GET, HEAD",
+		"/api/v1/tickets?project=APP":                   "GET, HEAD, POST",
+		"/api/v1/tickets/APP-1?project=APP":             "GET, HEAD, PATCH",
+		"/api/v1/tickets/APP-1/notes?project=APP":       "GET, HEAD, POST",
+		"/api/v1/tickets/APP-1/notes/1?project=APP":     "GET, HEAD",
+		"/api/v1/tickets/APP-1/attachments?project=APP": "GET, HEAD, POST",
+		"/api/v1/files/x.png":                           "GET, HEAD, DELETE",
+		"/api/v1/nope":                                  "GET, HEAD",
+		"/api/v1":                                       "GET, HEAD",
 	}
 	for target, allow := range allowed {
 		for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodPut, http.MethodDelete, http.MethodOptions} {

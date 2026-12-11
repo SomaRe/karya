@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -33,7 +34,11 @@ func runCLI(t *testing.T, db string, args ...string) (string, error) {
 // the next.
 func resetFlags(c *cobra.Command) {
 	c.Flags().VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+		if list, ok := f.Value.(pflag.SliceValue); ok {
+			_ = list.Replace(nil)
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
 		f.Changed = false
 	})
 	for _, sub := range c.Commands() {
@@ -289,5 +294,60 @@ func TestEpicJSONShape(t *testing.T) {
 	}
 	if out, err := runCLI(t, db, "--json", "epic", "list", "--project", "OTH", "--status", "done"); err != nil || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("empty list JSON = %q, %v", out, err)
+	}
+}
+
+func TestAttachmentCommands(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "karya.db")
+	png := []byte("\x89PNG\r\n\x1a\nrest")
+	shot := filepath.Join(dir, "Login bug.png")
+	if err := os.WriteFile(shot, png, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := filepath.Join(dir, "fake.png")
+	if err := os.WriteFile(text, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, db, args...)
+		if err != nil {
+			t.Fatalf("%v: %v (%s)", args, err, out)
+		}
+		return out
+	}
+	run("project", "create", "App", "--key", "APP")
+	// A bad image stops the command before the ticket is created.
+	if _, err := runCLI(t, db, "ticket", "create", "Bad", "--project", "APP", "--epic", "misc", "--attach", text); err == nil || !strings.Contains(err.Error(), "not a PNG") {
+		t.Fatalf("bad image error = %v", err)
+	}
+	run("ticket", "create", "Bug", "--project", "APP", "--epic", "misc", "--attach", shot, "--description", "![x](attachment:Login-bug.png)")
+	run("ticket", "note", "add", "APP-1", "see ![x](attachment:after.png)", "--project", "APP")
+	out := run("ticket", "attachment", "add", "APP-1", shot, "--name", "after.png", "--project", "APP", "--actor", "me")
+	if !strings.Contains(out, "![after](attachment:after.png)") {
+		t.Fatalf("add output = %s", out)
+	}
+	if _, err := runCLI(t, db, "ticket", "note", "add", "APP-1", "again", "--project", "APP", "--attach", shot); err == nil || !strings.Contains(err.Error(), "already has an image named Login-bug.png") {
+		t.Fatalf("duplicate error = %v", err)
+	}
+	var list []attachmentWithPath
+	if err := json.Unmarshal([]byte(run("ticket", "attachment", "list", "APP-1", "--project", "APP", "--json")), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "Login-bug.png" || list[1].Name != "after.png" || *list[1].Actor != "me" {
+		t.Fatalf("list = %+v", list)
+	}
+	if got, err := os.ReadFile(list[0].Path); err != nil || !bytes.Equal(got, png) {
+		t.Fatalf("file = %q, %v", got, err)
+	}
+	run("ticket", "attachment", "delete", "APP-1", "after.png", "--yes", "--project", "APP")
+	if _, err := os.Stat(list[1].Path); !os.IsNotExist(err) {
+		t.Fatalf("file of deleted image: %v", err)
+	}
+	// Deleting a ticket takes its images along.
+	run("ticket", "delete", "APP-1", "--yes", "--project", "APP")
+	if files, err := os.ReadDir(filepath.Join(dir, "files")); err != nil || len(files) != 0 {
+		t.Fatalf("files left = %v, %v", files, err)
 	}
 }

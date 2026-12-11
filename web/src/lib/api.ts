@@ -79,6 +79,20 @@ export interface Note {
   created_at: string
 }
 
+/** An image on a ticket. Text shows it with ![alt](attachment:NAME). */
+export interface Attachment {
+  id: number
+  ticket_id: number
+  /** Unique within the ticket. */
+  name: string
+  /** The stored file; never reused, so its address can be cached for good. */
+  file: string
+  mime_type: string
+  size: number
+  actor: string | null
+  created_at: string
+}
+
 export interface TicketQuery {
   project: string
   epic?: string
@@ -181,6 +195,16 @@ export const api = {
     send<Ticket>('POST', `/api/v1/tickets?project=${enc(project)}`, ticket),
   addNote: (project: string, key: string, body: string) =>
     send<Note>('POST', `/api/v1/tickets/${enc(key)}/notes?project=${enc(project)}`, { body }),
+  attachments: (project: string, key: string, signal?: AbortSignal) =>
+    get<Attachment[]>(`/api/v1/tickets/${enc(key)}/attachments?project=${enc(project)}`, signal),
+  fileUrl: (attachment: Attachment) => `/api/v1/files/${enc(attachment.file)}`,
+  addAttachment: (project: string, key: string, name: string, image: Blob) =>
+    request<Attachment>(`/api/v1/tickets/${enc(key)}/attachments?project=${enc(project)}&name=${enc(name)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': image.type, Accept: 'application/json' },
+      body: image,
+    }),
+  deleteAttachment: (attachment: Attachment) => request<Attachment>(`/api/v1/files/${enc(attachment.file)}`, { method: 'DELETE' }),
   createProject: (key: string, name: string) => send<Project>('POST', '/api/v1/projects', { key, name }),
   updateProject: (key: string, patch: ProjectPatch) => send<Project>('PATCH', `/api/v1/projects/${enc(key)}`, patch),
   createEpic: (project: string, name: string, description: string) =>

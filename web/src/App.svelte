@@ -22,6 +22,7 @@
   import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js'
   import { api, isAbort, type Epic, type Project, type Ticket, type TicketQuery } from '$lib/api'
   import { Toaster } from '$lib/components/ui/sonner/index.js'
+  import { hasFiles } from '$lib/images.svelte'
   import { changes } from '$lib/mutations.svelte'
   import { router, type View } from '$lib/router.svelte'
   import { openNewTicket } from '$lib/ui-state.svelte'
@@ -113,6 +114,9 @@
     document.title = project ? `${epic ? `${epic.name} · ` : ''}${project.name} · Karya` : projectKey ? 'Karya' : 'Home · Karya'
   })
 </script>
+
+<!-- A file dropped beside its target would otherwise replace the page. -->
+<svelte:window ondragover={(e) => hasFiles(e) && e.preventDefault()} ondrop={(e) => hasFiles(e) && e.preventDefault()} />
 
 <!-- Never more than half the window, whatever width was chosen. -->
 <Sidebar.Provider style="--sidebar-width: min({sidebarWidth.value}px, 50vw)" data-sidebar-dragging={sidebarWidth.dragging || undefined}>

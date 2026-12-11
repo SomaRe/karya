@@ -48,6 +48,9 @@ karya ticket update <TICKET_KEY> [--project <PROJECT_KEY>] [--title <title>] [--
   [--reason <text>] [--flagged=true|false] [--revision <revision>] [--json]
 karya ticket note add <TICKET_KEY> <body> [--project <PROJECT_KEY>] [--actor <label>] [--json]
 karya ticket note list <TICKET_KEY> [--project <PROJECT_KEY>] [--json]
+karya ticket attachment add <TICKET_KEY> <FILE>... [--name <name>] [--actor <label>] [--project <PROJECT_KEY>] [--json]
+karya ticket attachment list <TICKET_KEY> [--project <PROJECT_KEY>] [--json]
+karya ticket attachment delete <TICKET_KEY> <name> [--project <PROJECT_KEY>] --yes
 karya ticket delete <TICKET_KEY> [--project <PROJECT_KEY>] --yes
 ```
 
@@ -56,6 +59,8 @@ karya ticket delete <TICKET_KEY> [--project <PROJECT_KEY>] --yes
 `epic list` shows open epics only; `--all` adds done ones and `--status done` shows only those. An epic's slug is fixed when it is created. `epic update --status done` is refused while any of its tickets is in `backlog`, `in-progress` or `review`. Nothing can be created in, moved into or reopened inside a done epic: reopen the epic with `--status open` if the goal is the same, otherwise start a new epic. `ticket create` without `--epic` fails and lists the project's open epics. Every epic read returns `progress` (`total`, `done`, `cancelled`, `open`).
 
 `cancelled` requires `--reason`; Karya stores the current reason and appends a timestamped cancellation Note. A child created with `--parent` remains queryable through `ticket list --parent`. Move a Ticket to another open epic with `ticket update --epic <slug> --revision <revision>`; a ticket always has an epic, so it cannot be cleared. Notes are append-only, receive Karya-generated UTC timestamps, and may have an optional unauthenticated actor label.
+
+**Images.** A ticket can hold PNG, JPEG, WebP and GIF images of up to 10 MB (`ticket create` and `ticket note add` also take `--attach <file>`, repeatable). They show together on the ticket, and inside a description or note wherever its text says `![alt](attachment:NAME)`. Names are unique within a ticket, so that text can be written before the image is added. The files are in `files/` beside the database, one per image, and go when the image or its ticket is deleted.
 
 ## Usage Examples
 
@@ -81,7 +86,7 @@ karya ticket list --project OTHER --json
 
 ## Web UI
 
-`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for the user: browsing, creating and editing. Nothing can be deleted through them.
+`karya serve [--port 8787]` binds to `127.0.0.1`. The embedded UI and HTTP API are for the user: browsing, creating and editing. Only images can be deleted through them.
 
 The UI is a Svelte 5 + Vite + TypeScript app in `web/`, styled with Tailwind v4 and shadcn-svelte (components copied into `web/src/lib/components/ui/`). It builds into `cmd/web/`, which the Go binary embeds, so the server needs no Node at runtime. The built files are committed, so `go build` alone produces a working binary.
 
@@ -99,7 +104,7 @@ Views: Home (`#/`) shows every project with its open/active/flagged counts, then
 
 The server keeps the embedded UI in memory, gzipped once at startup, and sends it compressed to clients that accept gzip. Vite's content-hashed `/assets/*` are cached for a year (`immutable`); `index.html` and other unhashed files are revalidated on every load (`no-cache` plus a content `ETag`, so an unchanged page costs a 304). After the first visit, a reload transfers a few hundred bytes.
 
-Editing: the ticket panel edits the title (click it) and the markdown description (with a preview), has pickers for status, priority, type and epic, a flag toggle, and a form for adding notes (Ctrl/Cmd+Enter submits). "New ticket" in a project's header creates a ticket, optionally under a parent; the + beside Projects in the sidebar creates a project; "New epic" in the Epics view (or the palette) creates an epic with a name and description. A new ticket needs an epic: the one on screen is preselected, otherwise Misc, and done epics aren't offered. Every ticket edit sends the revision on screen, so a change made elsewhere in the meantime is reported and reloaded instead of overwritten. Unsaved panel text survives closing the panel, not reloading the page; if the field it edits has changed since, replacing it takes an explicit choice.
+Editing: the ticket panel edits the title (click it) and the markdown description (with a preview), has pickers for status, priority, type and epic, a flag toggle, and a form for adding notes (Ctrl/Cmd+Enter submits). "New ticket" in a project's header creates a ticket, optionally under a parent; the + beside Projects in the sidebar creates a project; "New epic" in the Epics view (or the palette) creates an epic with a name and description. A new ticket needs an epic: the one on screen is preselected, otherwise Misc, and done epics aren't offered. Every ticket edit sends the revision on screen, so a change made elsewhere in the meantime is reported and reloaded instead of overwritten. An image dropped, pasted or picked while in a description or note editor goes into the text at the cursor; anywhere else on the ticket it only joins the Images strip under the description, which shows all of them. Clicking one opens it full size, where it can be removed. Photos are scaled to at most 2560 px in the browser and lose their location data. Text can show only Karya's own images: other image addresses become links, and the page's Content-Security-Policy blocks them. Unsaved panel text survives closing the panel, not reloading the page; if the field it edits has changed since, replacing it takes an explicit choice.
 
 **Command palette** (⌘K / Ctrl+K, or the search button in the header): jump to a project by key or name, or to a ticket by key or title across all projects (typing an exact key such as `karya-7` puts it first), switch view, pick a theme, or open the shortcut list. Tickets load when it first opens and are cached, then reloaded after a change made in the page (or in the background if the copy is over 30 seconds old). Its entries are data in `web/src/lib/commands.svelte.ts`.
 
@@ -136,12 +141,12 @@ claude mcp add --transport http karya http://<server>:8787/mcp \
 - Requests are answered only when their `Host` is a listen address (or `localhost`/`127.0.0.1`/`[::1]` for a loopback listener); others get 421, which stops DNS-rebinding pages from reaching the unauthenticated listeners. Behind a tunnel or proxy, add the public name with `--allowed-host karya.example.com` (repeatable; a name without a port matches any port).
 - `--mcp-token-file` enables `/mcp`. It holds one token per line (`#` comments allowed), each at least 32 characters, and must be mode `600`. Every MCP request needs `Authorization: Bearer <token>`; without the flag there is no MCP endpoint.
 - Clients receive a complete usage guide as the MCP server instructions when they connect, so a device needs no other setup.
-- Tools: `list_projects`, `create_project`, `update_project` (`status`, `status_note`), `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (with notes), `create_ticket` (`epic` required), `update_ticket` (requires `revision`; `epic` moves it), `add_note`, `list_notes`. Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
+- Tools: `list_projects`, `create_project`, `update_project` (`status`, `status_note`), `list_epics` (open epics; `include_done` adds done ones), `get_epic`, `create_epic` (with `description`), `update_epic` (`name`, `description`, `status`), `list_tickets` (`epic` filter), `get_ticket` (with notes), `create_ticket` (`epic` required), `update_ticket` (requires `revision`; `epic` moves it), `add_note`, `list_notes`, `get_attachment` (shows an image), `upload_attachment` (returns a `curl` command with a single-use address under `/upload/`, valid 15 minutes, because an image is too large to send as a tool argument). Ticket tools infer the project from the ticket key. There are no delete tools; deletes stay a CLI action on the server.
 - The web UI is unauthenticated. Expose it beyond localhost or a private network only behind an access proxy such as Cloudflare Access.
 
 ## HTTP API
 
-Reads are `GET|HEAD` on `/api/v1/projects`, `/api/v1/projects/{KEY}`, `/api/v1/projects/{KEY}/epics`, `/api/v1/projects/{KEY}/epics/{SLUG}`, `/api/v1/epics` (every project's epics, each with `project_key`; `?status=open|done`), `/api/v1/tickets?project=P`, `/api/v1/tickets/{KEY}?project=P` and `/api/v1/tickets/{KEY}/notes?project=P`. Ticket routes require the `project` query parameter.
+Reads are `GET|HEAD` on `/api/v1/projects`, `/api/v1/projects/{KEY}`, `/api/v1/projects/{KEY}/epics`, `/api/v1/projects/{KEY}/epics/{SLUG}`, `/api/v1/epics` (every project's epics, each with `project_key`; `?status=open|done`), `/api/v1/tickets?project=P`, `/api/v1/tickets/{KEY}?project=P` `/api/v1/tickets/{KEY}/notes?project=P`, `/api/v1/tickets/{KEY}/attachments?project=P` and `/api/v1/files/{FILE}` (an image). Ticket routes require the `project` query parameter.
 
 The web UI writes through these routes. They wrap the same service methods as the CLI and MCP:
 
@@ -154,8 +159,10 @@ The web UI writes through these routes. They wrap the same service methods as th
 | `POST /api/v1/tickets?project=P` | `title`, `description?`, `epic`, `type?`, `priority?`, `parent?` | 201, ticket |
 | `PATCH /api/v1/tickets/{KEY}?project=P` | `revision`, and at least one of `title`, `description`, `epic` (slug of an open epic), `type`, `priority`, `flagged`, `status`; `reason` with `cancelled` only | 200, ticket |
 | `POST /api/v1/tickets/{KEY}/notes?project=P` | `body`, `actor?` (default `web`) | 201, note |
+| `POST /api/v1/tickets/{KEY}/attachments?project=P&name=N` | not JSON: the image itself, with an `image/*` Content-Type, at most 10 MB | 201, attachment |
+| `DELETE /api/v1/files/{FILE}` | none | 200, the removed attachment |
 
-Every write must be same-origin: `Sec-Fetch-Site` must be `same-origin` or `none` (without it, an `Origin`, if sent, must match the host), else 403. This matters because the Tailscale address has no login and the public one relies on a Cloudflare Access cookie. The body must be `application/json` (415), one object of at most 256 KB (413), with no unknown fields (400). Other errors are 400 for invalid input, 404 for something that doesn't exist, and 409 for a stale `revision` or a duplicate key or slug. There are no delete routes, and every other method answers 405.
+Every write must be same-origin: `Sec-Fetch-Site` must be `same-origin` or `none` (without it, an `Origin`, if sent, must match the host), else 403. This matters because the Tailscale address has no login and the public one relies on a Cloudflare Access cookie. The body must be `application/json` (415), one object of at most 256 KB (413), with no unknown fields (400). Other errors are 400 for invalid input, 404 for something that doesn't exist, and 409 for a stale `revision` or a duplicate key or slug. Images are the only thing with a delete route, and every other method answers 405.
 
 ## Agent Workflow
 

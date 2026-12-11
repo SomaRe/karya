@@ -1,4 +1,7 @@
 <script lang="ts">
+  import ImageStrip from '$lib/components/image-strip.svelte'
+  import ImageViewer from '$lib/components/image-viewer.svelte'
+  import Markdown from '$lib/components/markdown.svelte'
   import NoteForm from '$lib/components/note-form.svelte'
   import DescriptionEditor from '$lib/components/description-editor.svelte'
   import TicketEditFields from '$lib/components/ticket-edit-fields.svelte'
@@ -9,7 +12,7 @@
   import StatusBadge from '$lib/components/status-badge.svelte'
   import { api, isAbort, type Epic, type Note, type Ticket, type TicketPatch } from '$lib/api'
   import { keepOpenForEditor } from '$lib/editor-escape'
-  import { renderMarkdown } from '$lib/markdown'
+  import { hasFiles, pastedImages, TicketImages } from '$lib/images.svelte'
   import { formatDate, timeAgo } from '$lib/meta'
   import CancelDialog from '$lib/components/cancel-dialog.svelte'
   import { changes, updateTicket } from '$lib/mutations.svelte'
@@ -25,6 +28,10 @@
   let notes = $state<Note[]>([])
   let children = $state<Ticket[]>([])
   let error = $state<string | null>(null)
+  // One per ticket, so an upload still running when another ticket is opened can't land in its list.
+  const images = $derived(new TicketImages(project, key ?? ''))
+  let viewing = $state<string | null>(null)
+  let dropping = $state(false)
   let loading = $state(false)
   let panel = $state<HTMLElement | null>(null)
 
@@ -33,6 +40,7 @@
     void changes.version // reload after any write, here or elsewhere in the app
     const controller = new AbortController()
     const current = key
+    const own = images
     loading = true
     error = null
     Promise.all([
@@ -40,8 +48,10 @@
       api.notes(project, current, controller.signal),
       api.tickets({ project, parent: current }, controller.signal),
       api.epics(project, controller.signal),
+      api.attachments(project, current, controller.signal),
     ])
-      .then(([t, n, c, e]) => {
+      .then(([t, n, c, e, a]) => {
+        own.list = a
         ticket = t
         notes = n
         children = c
@@ -80,6 +90,37 @@
     }
   }
 
+  $effect(() => {
+    void key
+    viewing = null
+  })
+
+  // Images pasted or dropped anywhere but in an editor join the ticket's strip.
+  function paste(event: ClipboardEvent) {
+    const files = shown ? pastedImages(event) : []
+    if (!files.length) return
+    event.preventDefault()
+    images.add(files)
+  }
+
+  function dragover(event: DragEvent) {
+    if (!hasFiles(event)) return
+    event.preventDefault()
+    // Over an editor the image would go into its text instead.
+    dropping = !!shown && !(event.target as Element).closest('[data-image-drop]')
+  }
+
+  function dragleave(event: DragEvent) {
+    if (!panel?.contains(event.relatedTarget as Node | null)) dropping = false
+  }
+
+  function drop(event: DragEvent) {
+    dropping = false
+    if (!hasFiles(event)) return
+    event.preventDefault()
+    if (shown) images.add([...event.dataTransfer!.files])
+  }
+
   function close(open: boolean) {
     if (!open) router.go({ ticket: null })
   }
@@ -91,6 +132,11 @@
     class="gap-0 overflow-y-auto p-0 outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
     tabindex={-1}
     bind:ref={panel}
+    onpaste={paste}
+    ondragover={dragover}
+    ondragleave={dragleave}
+    ondropcapture={() => (dropping = false)}
+    ondrop={drop}
     onEscapeKeydown={keepOpenForEditor}
     onOpenAutoFocus={(e) => {
       // Focus the panel itself rather than the close button, so no focus ring flashes on open.
@@ -140,8 +186,10 @@
         {/if}
 
         {#key shown.key}
-          <DescriptionEditor id="description:{shown.key}" value={shown.description} {saving} save={(description) => save({ description })} />
+          <DescriptionEditor id="description:{shown.key}" value={shown.description} {saving} {images} onimage={(name) => (viewing = name)} save={(description) => save({ description })} />
         {/key}
+
+        <ImageStrip {images} {dropping} onimage={(name) => (viewing = name)} />
 
         {#if children.length}
           <section>
@@ -181,7 +229,7 @@
                     {#if note.kind === 'cancellation'}<span class="text-destructive">cancelled</span>{/if}
                     <span class="text-muted-foreground" title={formatDate(note.created_at)}>{timeAgo(note.created_at)}</span>
                   </div>
-                  <div class="markdown">{@html renderMarkdown(note.body)}</div>
+                  <Markdown source={note.body} {images} onimage={(name) => (viewing = name)} />
                 </li>
               {/each}
             </ol>
@@ -189,7 +237,7 @@
             <p class="text-muted-foreground text-sm">No notes yet.</p>
           {/if}
           <div class="mt-5">
-            <NoteForm ticket={shown} />
+            <NoteForm ticket={shown} {images} />
           </div>
         </section>
 
@@ -208,4 +256,5 @@
   </Sheet.Content>
 </Sheet.Root>
 
+<ImageViewer {images} bind:name={viewing} />
 <CancelDialog bind:ticket={cancelling} onconfirm={(t, reason) => save({ status: 'cancelled', reason }, t)} />

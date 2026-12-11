@@ -103,6 +103,11 @@ func (s *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	header := w.Header()
 	header.Set("Content-Type", asset.contentType)
+	if strings.HasPrefix(asset.contentType, "text/html") {
+		// Ticket text can come from anywhere, so the page loads images only
+		// from Karya itself, never from an address written in a ticket.
+		header.Set("Content-Security-Policy", "img-src 'self' blob: data:; media-src 'self'")
+	}
 	if strings.HasPrefix(name, "/assets/") {
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {

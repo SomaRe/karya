@@ -330,7 +330,19 @@ func (s *Service) DeleteTicket(ctx context.Context, projectKey, key string) erro
 	if err != nil {
 		return err
 	}
-	return s.store.DeleteTicket(ctx, project.ID, normalizeTicketKey(key))
+	key = normalizeTicketKey(key)
+	images, err := s.store.ListAttachments(ctx, project.ID, key)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteTicket(ctx, project.ID, key); err != nil {
+		return err
+	}
+	// The records went with the ticket; a file that can't be removed is only clutter.
+	for _, image := range images {
+		_ = os.Remove(s.AttachmentPath(image.File))
+	}
+	return nil
 }
 
 type TicketUpdateInput struct {

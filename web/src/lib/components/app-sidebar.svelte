@@ -171,7 +171,7 @@
     {/if}
   </Sidebar.Content>
   <Sidebar.Footer>
-    <p class="text-muted-foreground px-2 text-xs">Create and edit here. Deleting is done with the CLI.</p>
+    <p class="text-muted-foreground px-2 text-xs">Create and edit here. Deleting anything but images is done with the CLI.</p>
     <ThemeToggle />
   </Sidebar.Footer>
   <SidebarResizer />

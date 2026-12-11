@@ -24,9 +24,10 @@ const maxWriteBody = 256 << 10
 const defaultActor = "web"
 
 // writeRoute returns the one write method a path accepts and its handler, or a
-// nil handler for paths that are read-only or unknown. There are no delete
-// routes. Every handler must read its body through decodeWrite, which carries
-// the cross-site guard.
+// nil handler for paths that are read-only or unknown. Only images
+// have a delete route. Every handler must read its body through decodeWrite,
+// which carries the cross-site guard; the image routes in files.go, which take
+// no JSON, have their own.
 func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
 	rest, ok := strings.CutPrefix(strings.TrimSuffix(path, "/"), "/api/v1/")
 	if !ok {
@@ -53,11 +54,15 @@ func (h *Handler) writeRoute(path string) (string, http.HandlerFunc) {
 		return http.MethodPatch, func(w http.ResponseWriter, r *http.Request) { h.patchTicket(w, r, parts[1]) }
 	case parts[0] == "tickets" && len(parts) == 3 && parts[2] == "notes":
 		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.addNote(w, r, parts[1]) }
+	case parts[0] == "tickets" && len(parts) == 3 && parts[2] == "attachments":
+		return http.MethodPost, func(w http.ResponseWriter, r *http.Request) { h.uploadAttachment(w, r, parts[1]) }
+	case parts[0] == "files" && len(parts) == 2:
+		return http.MethodDelete, func(w http.ResponseWriter, r *http.Request) { h.deleteFile(w, r, parts[1]) }
 	}
 	return "", nil
 }
 
-// decodeWrite is the gate every write goes through: it rejects cross-site and
+// decodeWrite is the gate every JSON write goes through: it rejects cross-site and
 // non-JSON requests, then decodes exactly one JSON object into dst, refusing
 // unknown fields so that widening a route is a deliberate change. On failure it
 // has already written the response.

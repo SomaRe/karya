@@ -2,10 +2,11 @@
   import MarkdownEditor from '$lib/components/markdown-editor.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
   import type { Ticket } from '$lib/api'
+  import type { ImageTarget } from '$lib/images.svelte'
   import { drafts } from '$lib/drafts.svelte'
   import { addNote } from '$lib/mutations.svelte'
 
-  let { ticket }: { ticket: Ticket } = $props()
+  let { ticket, images }: { ticket: Ticket; images?: ImageTarget } = $props()
 
   const id = $derived(`note:${ticket.key}`)
   const text = $derived(drafts.get(id)?.text ?? '')
@@ -38,7 +39,7 @@
   }}
 >
   {#key ticket.key}
-    <MarkdownEditor value={text} oninput={type} onsubmit={submit} label="New note" placeholder="Add a note (markdown)" />
+    <MarkdownEditor value={text} oninput={type} onsubmit={submit} {images} label="New note" placeholder="Add a note (markdown)" />
   {/key}
   <div class="flex items-center gap-3">
     <Button type="submit" size="sm" disabled={!text.trim() || saving === id}>Add note</Button>

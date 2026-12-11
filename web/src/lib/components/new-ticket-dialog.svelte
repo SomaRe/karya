@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import XIcon from '@lucide/svelte/icons/x'
   import EpicPicker from '$lib/components/epic-picker.svelte'
   import MarkdownEditor from '$lib/components/markdown-editor.svelte'
   import OptionSelect from '$lib/components/option-select.svelte'
@@ -8,6 +9,7 @@
   import { Input } from '$lib/components/ui/input/index.js'
   import { Label } from '$lib/components/ui/label/index.js'
   import { api, isAbort, type Epic, type Priority, type Project, type Ticket, type TicketType } from '$lib/api'
+  import { hasFiles, NewTicketImages, pastedImages } from '$lib/images.svelte'
   import { keepOpenForEditor } from '$lib/editor-escape'
   import { isInactive, MISC, priorities, priorityLabel, projectStatusLabel, types } from '$lib/meta'
   import { changes, createTicket } from '$lib/mutations.svelte'
@@ -30,6 +32,7 @@
   let wantedEpic = $state('')
   let parent = $state('')
   let saving = $state(false)
+  const images = new NewTicketImages()
   // Whether to ask for the project; kept apart from the request so it holds while the dialog closes.
   let choosing = $state(false)
 
@@ -43,6 +46,7 @@
       project = request.project ?? ''
       choosing = !request.project
       title = description = parent = ''
+      images.clear()
       wantedEpic = request.epic
       type = 'task'
       priority = 'medium'
@@ -119,6 +123,7 @@
         epic,
         ...(parent && { parent }),
       })
+      await images.upload(project, created.key)
       if (ui.newTicket !== request) return // closed meanwhile
       ui.newTicket = null
       const key = projectOf(created.key)
@@ -141,7 +146,21 @@
 
   // Don't lose typed text to a stray click outside.
   function interactOutside(event: Event) {
-    if (title.trim() || description.trim()) event.preventDefault()
+    if (title.trim() || description.trim() || images.list.length) event.preventDefault()
+  }
+
+  // Outside the description, a pasted or dropped image is attached without going into the text.
+  function paste(event: ClipboardEvent) {
+    const files = pastedImages(event)
+    if (!files.length) return
+    event.preventDefault()
+    images.add(files)
+  }
+
+  function drop(event: DragEvent) {
+    if (!hasFiles(event)) return
+    event.preventDefault()
+    images.add([...event.dataTransfer!.files])
   }
 
   function focusTitle(event: Event) {
@@ -154,6 +173,9 @@
   <Dialog.Content
     class="max-h-[calc(100svh_-_2rem)] grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto sm:max-w-xl"
     onInteractOutside={interactOutside}
+    onpaste={paste}
+    ondragover={(e) => hasFiles(e) && e.preventDefault()}
+    ondrop={drop}
     onEscapeKeydown={keepOpenForEditor}
     onOpenAutoFocus={focusTitle}
   >
@@ -198,7 +220,23 @@
           label="Description"
           placeholder="Problem, intended outcome, how to verify (markdown)"
           rows={6}
+          {images}
         />
+        {#if images.list.length}
+          <div class="flex flex-wrap gap-2" aria-label="Images">
+            {#each images.list as image (image.url)}
+              <div class="relative" data-thumb={image.name}>
+                <img src={image.url} alt={image.name} title={image.name} class="size-16 rounded-md border object-cover" />
+                <button
+                  type="button"
+                  class="bg-background absolute -top-1.5 -right-1.5 rounded-full border p-0.5 shadow-sm max-md:p-1.5"
+                  aria-label="Remove {image.name}"
+                  onclick={() => images.remove(image.name)}><XIcon class="size-3.5" /></button
+                >
+              </div>
+            {/each}
+          </div>
+        {/if}
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <OptionSelect label="Type" value={type} options={types} onchange={(v) => (type = v)} />

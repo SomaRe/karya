@@ -1,5 +1,5 @@
 // Package api provides Karya's versioned HTTP API for the web UI. Reads are
-// here; the few writes (create and edit, never delete) are in write.go.
+// here; writes are in write.go and files.go. Only images can be deleted.
 package api
 
 import (
@@ -64,6 +64,8 @@ func (h *Handler) serveAPI(w http.ResponseWriter, r *http.Request) {
 		h.listAllEpics(w, r)
 	case path == "/api/v1/tickets":
 		h.listTickets(w, r)
+	case strings.HasPrefix(path, "/api/v1/files/"):
+		h.serveFile(w, r, strings.TrimPrefix(path, "/api/v1/files/"))
 	case strings.HasPrefix(path, "/api/v1/tickets/"):
 		h.ticketRoute(w, r, strings.TrimPrefix(path, "/api/v1/tickets/"))
 	default:
@@ -182,7 +184,7 @@ func (h *Handler) listTickets(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ticketRoute(w http.ResponseWriter, r *http.Request, route string) {
 	key, suffix, hasSuffix := strings.Cut(route, "/")
-	if key == "" || strings.Contains(suffix, "/") || (hasSuffix && suffix != "notes") {
+	if key == "" || strings.Contains(suffix, "/") || (hasSuffix && suffix != "notes" && suffix != "attachments") {
 		writeError(w, http.StatusNotFound, "not_found", "API route not found")
 		return
 	}
@@ -193,6 +195,10 @@ func (h *Handler) ticketRoute(w http.ResponseWriter, r *http.Request, route stri
 	}
 	if err := validateTicketKey(key); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if suffix == "attachments" {
+		h.listAttachments(w, r, projectKey, key)
 		return
 	}
 	if suffix == "notes" {

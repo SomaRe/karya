@@ -1,5 +1,5 @@
 import { toast } from 'svelte-sonner'
-import { api, isStaleRevision, type Epic, type EpicPatch, type NewTicket, type Note, type Project, type ProjectPatch, type Status, type Ticket, type TicketPatch } from './api'
+import { api, isStaleRevision, type Attachment, type Epic, type EpicPatch, type NewTicket, type Note, type Project, type ProjectPatch, type Status, type Ticket, type TicketPatch } from './api'
 import { projectStatusLabel, statusLabel } from './meta'
 import { projectOf } from './router.svelte'
 
@@ -54,6 +54,13 @@ export const addNote = (ticket: Ticket, body: string): Promise<Note> =>
     () => api.addNote(projectOf(ticket.key), ticket.key, body),
     () => `Note added to ${ticket.key}`,
     `Couldn't add the note to ${ticket.key}`,
+  )
+
+export const removeAttachment = (attachment: Attachment): Promise<Attachment> =>
+  write(
+    () => api.deleteAttachment(attachment),
+    () => `${attachment.name} removed`,
+    `Couldn't remove ${attachment.name}`,
   )
 
 export const createProject = (key: string, name: string): Promise<Project> =>

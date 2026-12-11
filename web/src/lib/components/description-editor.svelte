@@ -1,10 +1,11 @@
 <script lang="ts">
   import PencilIcon from '@lucide/svelte/icons/pencil'
+  import Markdown from '$lib/components/markdown.svelte'
   import MarkdownEditor from '$lib/components/markdown-editor.svelte'
   import StaleNotice from '$lib/components/stale-notice.svelte'
   import { Button } from '$lib/components/ui/button/index.js'
   import { drafts } from '$lib/drafts.svelte'
-  import { renderMarkdown } from '$lib/markdown'
+  import type { ImageTarget } from '$lib/images.svelte'
 
   // The write/preview editor for a ticket's or an epic's description. `id` keys the
   // unsaved draft; a draft whose saved value has since changed is flagged as stale.
@@ -14,11 +15,20 @@
     saving,
     save,
     empty = 'No description.',
-  }: { id: string; value: string; saving: boolean; save: (description: string) => Promise<boolean>; empty?: string } = $props()
+    images,
+    onimage,
+  }: {
+    id: string
+    value: string
+    saving: boolean
+    save: (description: string) => Promise<boolean>
+    empty?: string
+    images?: ImageTarget
+    onimage?: (name: string) => void
+  } = $props()
 
   const draft = $derived(drafts.get(id))
   const stale = $derived(!!draft && draft.base !== value)
-  const rendered = $derived(value ? renderMarkdown(value) : '')
 
   const edit = () => drafts.set(id, { text: value, base: value })
   const cancel = () => drafts.delete(id)
@@ -51,7 +61,7 @@
   {#if draft}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="grid gap-2" data-editor onkeydown={keydown}>
-      <MarkdownEditor value={draft.text} oninput={type} onsubmit={() => submit()} label="Description" rows={10} autofocus class="min-h-48" />
+      <MarkdownEditor value={draft.text} oninput={type} onsubmit={() => submit()} label="Description" rows={10} autofocus {images} class="min-h-48" />
       {#if stale}
         <StaleNotice what="description" current={value} ondiscard={cancel} onreplace={() => submit(true)} disabled={saving} />
       {/if}
@@ -63,8 +73,8 @@
         <span class="text-muted-foreground ml-auto hidden text-xs sm:inline">Ctrl/⌘ + Enter saves</span>
       </div>
     </div>
-  {:else if rendered}
-    <div class="markdown">{@html rendered}</div>
+  {:else if value.trim()}
+    <Markdown source={value} {images} {onimage} />
   {:else}
     <p class="text-muted-foreground text-sm">{empty}</p>
   {/if}

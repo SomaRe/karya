@@ -2,7 +2,7 @@
 
 ## Product Contract
 
-Karya is a project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, an embedded web UI and HTTP API through which the user browses, creates and edits (never deletes), and an optional bearer-token MCP endpoint (`karya serve --mcp-token-file`) through which agents on other devices share one server. There is no migration from, or backward compatibility with, the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
+Karya is a project tracker for a single human and AI agents. Its architecture is SQLite at `~/.config/karya/karya.db`, a CLI write interface, an embedded web UI and HTTP API through which the user browses, creates and edits (and deletes only images), and an optional bearer-token MCP endpoint (`karya serve --mcp-token-file`) through which agents on other devices share one server. There is no migration from, or backward compatibility with, the former filesystem/Markdown store. Working-directory project contexts are stored in SQLite and create no repository files.
 
 ## Build and Test
 
@@ -42,8 +42,8 @@ Run `karya use <PROJECT_KEY>` to associate a project root. Epic and Ticket opera
 - Before any mutation, discover the project and list or get the relevant Epic or Ticket. Before creating a ticket, list the project's epics and pick the right open one or create one with a description; use `misc` only for small unrelated work. Use `--json` for machine-readable discovery.
 - Before updating a ticket, get it and pass its observed revision with `--revision` when conflict protection is needed.
 - Do not run `delete` or another destructive action without explicit user authorization.
-- The UI and HTTP API are for the user; agents never write through them. Writes (create project, epic, ticket and note; edit a project's status, an epic or a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected), ticket edits must require `revision`, and there are no delete routes. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
-- MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token.
+- The UI and HTTP API are for the user; agents never write through them. Writes (create project, epic, ticket and note; edit a project's status, an epic or a ticket) are listed in `writeRoute` in `internal/api/write.go`. Every write route must read its body through `decodeWrite` (same-origin check, JSON Content-Type, unknown fields rejected); the two image routes in `internal/api/files.go` carry no JSON and have an equivalent guard. Ticket edits must require `revision`. Images are the only thing with a delete route. Ticket text must not load anything from another site: `renderMarkdown` and the Content-Security-Policy in `static.go` see to that. `api.HostGuard` (wrapping the whole server in `cmd/serve.go`) must stay: it answers only Karya's own Host names, which is what stops DNS rebinding.
+- MCP tools must wrap service methods without bypassing their validation, and must not include delete tools. `/mcp` must always require a bearer token; `/upload/` accepts only the single-use addresses `upload_attachment` hands out.
 
 ## Target Layout
 

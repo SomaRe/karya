@@ -38,7 +38,7 @@ var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the Karya web UI and, optionally, the MCP endpoint",
 	Long: `Start the web UI and HTTP API, where the user browses, creates projects,
-epics, tickets and notes, and edits tickets. Nothing can be deleted there. Writes
+epics, tickets and notes, and edits tickets. Only images can be deleted there. Writes
 are accepted only from the UI's own origin; the UI has no login of its own.
 
 With --mcp-token-file, also serve MCP (streamable HTTP) at /mcp for agents. MCP
@@ -68,7 +68,9 @@ DNS-rebinding pages. Behind a tunnel, pass the public hostname with --allowed-ho
 			if err != nil {
 				return err
 			}
-			mux.Handle("/mcp", mcpserver.Handler(svc, buildVersion(), tokens))
+			handler := mcpserver.Handler(svc, buildVersion(), tokens)
+			mux.Handle("/mcp", handler)
+			mux.Handle("/upload/", handler) // images from agents; see mcpserver/upload.go
 		}
 
 		listeners := make([]net.Listener, 0, len(addrs))
